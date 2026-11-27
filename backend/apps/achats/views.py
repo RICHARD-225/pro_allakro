@@ -5,7 +5,8 @@ from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from apps.accounts.audit import BaseViewSet, CodePreviewMixin, log_action
+from apps.core import formats
+from apps.accounts.audit import BaseViewSet, log_action
 
 from .models import AchatParticulier, Particulier
 from .serializers import AchatParticulierSerializer, PaiementAchatSerializer, ParticulierSerializer
@@ -22,12 +23,10 @@ class ParticulierViewSet(BaseViewSet):
     audit_label = 'Particulier'
 
 
-class AchatParticulierViewSet(CodePreviewMixin, BaseViewSet):
+class AchatParticulierViewSet(BaseViewSet):
     serializer_class = AchatParticulierSerializer
-    perimetre_lookup = 'campement_id'
     audit_label = 'Achat particulier'
     filter_map = {
-        'bloc_id': 'bloc_id',
         'campement_id': 'campement_id',
         'particulier_id': 'particulier_id',
     }
@@ -49,7 +48,7 @@ class AchatParticulierViewSet(CodePreviewMixin, BaseViewSet):
         from .models import PaiementAchat
 
         paye = PaiementAchat.objects.filter(achat=OuterRef('pk')).values('achat').annotate(t=Sum('montant')).values('t')
-        self.queryset = AchatParticulier.objects.select_related('particulier', 'bloc', 'campement').annotate(
+        self.queryset = AchatParticulier.objects.select_related('particulier', 'campement').annotate(
             montant_paye=Coalesce(Subquery(paye, output_field=DecimalField(max_digits=15, decimal_places=2)), ZERO),
         )
         queryset = super().get_queryset()
@@ -63,7 +62,7 @@ class AchatParticulierViewSet(CodePreviewMixin, BaseViewSet):
         return queryset
 
     def describe(self, instance):
-        return f"{instance.reference} — {instance.designation} ({instance.montant_total} FCFA)"
+        return f"{instance.reference} — {instance.designation} ({formats.fcfa(instance.montant_total)})"
 
     @transaction.atomic
     def perform_destroy(self, instance):
@@ -94,5 +93,5 @@ class AchatParticulierViewSet(CodePreviewMixin, BaseViewSet):
         serializer.is_valid(raise_exception=True)
         paiement = serializer.save()
         log_action(request, 'Paiement', 'Achat particulier', achat,
-                   f"{paiement.montant} FCFA versés pour {achat.reference}")
+                   f"{formats.fcfa(paiement.montant)} versés pour {achat.reference}")
         return Response(self.get_serializer(self.get_queryset().get(pk=achat.pk)).data, status=status.HTTP_201_CREATED)

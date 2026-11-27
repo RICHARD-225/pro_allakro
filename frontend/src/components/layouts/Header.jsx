@@ -5,7 +5,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { ROLE_LABELS } from '@/constants';
 import NotificationsMenu from '@/components/layouts/NotificationsMenu';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import { personnesService, blocsService, campementsService, depensesService, produitsService, travauxService } from '@/services';
+import { blocsService, campementsService, depensesService, produitsService, travauxService } from '@/services';
 
 export default function Header({ onOpenMobileMenu }) {
   const { user, logout } = useAuth();
@@ -59,8 +59,7 @@ export default function Header({ onOpenMobileMenu }) {
     const timer = window.setTimeout(async () => {
       try {
         const lower = query.toLocaleLowerCase('fr');
-        const [personnes, blocs, campements, depenses, produits, travaux] = await Promise.all([
-          personnesService.getAll(),
+        const [blocs, campements, depenses, produits, travaux] = await Promise.all([
           blocsService.getAll(),
           campementsService.getAll(),
           depensesService.getAll(),
@@ -68,18 +67,16 @@ export default function Header({ onOpenMobileMenu }) {
           travauxService.getAll(),
         ]);
         const results = [];
-        personnes.filter((person) => `${person.prenom} ${person.nom} ${person.matricule || ''}`.toLocaleLowerCase('fr').includes(lower))
-          .slice(0, 3).forEach((person) => results.push({ type: 'Personne', label: `${person.prenom} ${person.nom}`, to: '/personnes' }));
-        blocs.filter((block) => block.nom.toLocaleLowerCase('fr').includes(lower) || block.code.toLocaleLowerCase('fr').includes(lower))
-          .slice(0, 3).forEach((block) => results.push({ type: 'Bloc', label: `${block.code} — ${block.nom}`, to: `/blocs/${block.id}` }));
+        blocs.filter((block) => `${block.nom} ${block.campement_nom || ''}`.toLocaleLowerCase('fr').includes(lower))
+          .slice(0, 3).forEach((block) => results.push({ type: 'Bloc', label: `${block.nom}${block.campement_nom ? ` · ${block.campement_nom}` : ''}`, to: `/blocs/${block.id}` }));
         campements.filter((camp) => camp.nom.toLocaleLowerCase('fr').includes(lower))
           .slice(0, 3).forEach((camp) => results.push({ type: 'Campement', label: camp.nom, to: `/campements/${camp.id}` }));
         depenses.filter((expense) => expense.designation.toLocaleLowerCase('fr').includes(lower))
           .slice(0, 3).forEach((expense) => results.push({ type: 'Dépense', label: expense.designation, to: '/depenses' }));
         produits.filter((product) => product.nom.toLocaleLowerCase('fr').includes(lower))
           .slice(0, 3).forEach((product) => results.push({ type: 'Produit', label: product.nom, to: '/stock' }));
-        travaux.filter((work) => `${work.activite} ${work.equipe_nom || ''} ${work.responsable_nom || ''}`.toLocaleLowerCase('fr').includes(lower))
-          .slice(0, 3).forEach((work) => results.push({ type: 'Travail', label: `${work.activite} — ${work.bloc_code} (${work.equipe_nom || work.responsable_nom || work.periode})`, to: '/travaux' }));
+        travaux.filter((work) => `${work.activite} ${work.bloc_nom} ${work.campement_nom}`.toLocaleLowerCase('fr').includes(lower))
+          .slice(0, 3).forEach((work) => results.push({ type: 'Travail', label: `${work.activite} — ${work.bloc_nom} (${work.periode})`, to: '/travaux' }));
 
         if (!cancelled) setSearchResults(results);
       } catch {
@@ -113,7 +110,7 @@ export default function Header({ onOpenMobileMenu }) {
 
   return (
     <>
-    <header className="app-header h-16 border-b border-forest-800/40 flex items-center justify-between gap-3 px-3 sm:px-4 lg:px-6 shrink-0 z-30 shadow-xs">
+    <header className="app-header h-16 border-b border-ink-200/80 flex items-center justify-between gap-3 px-3 sm:px-4 lg:px-6 shrink-0 z-30 shadow-xs">
       {/* Left: mobile menu + search */}
       <div className="flex items-center gap-3 flex-1 min-w-0">
         <button
@@ -138,9 +135,9 @@ export default function Header({ onOpenMobileMenu }) {
               onFocus={() => setShowSearch(true)}
               onKeyDown={(event) => event.key === 'Escape' && setShowSearch(false)}
               placeholder="Rechercher…"
-              className="header-search peer focus:ring-2 focus:ring-leaf-300/60"
+              className="header-search peer focus:ring-2 focus:ring-forest-100"
             />
-            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-forest-100 peer-focus:text-ink-400" />
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
           </div>
           {showSearch && searchQuery.trim().length >= 2 && (
             <div id="global-search-results" className="absolute top-full z-50 mt-2 max-h-80 w-full overflow-y-auto rounded-lg border border-ink-100 bg-white shadow-soft-lg animate-scale-in" role="listbox" aria-live="polite">
@@ -185,19 +182,19 @@ export default function Header({ onOpenMobileMenu }) {
         <div ref={userMenuRef} className="relative">
           <button
             onClick={() => setShowUserMenu((v) => !v)}
-            className="flex items-center gap-2 p-1.5 pr-2 rounded-lg hover:bg-white/10 transition-colors"
+            className="flex items-center gap-2 p-1.5 pr-2 rounded-lg hover:bg-ink-100 transition-colors"
             aria-haspopup="menu"
             aria-expanded={showUserMenu}
           >
             <span className="sr-only">Menu du compte</span>
-            <div className="w-8 h-8 rounded-full bg-white/15 ring-1 ring-white/25 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-full bg-forest-700 flex items-center justify-center">
               <User size={16} className="text-white" />
             </div>
             <div className="hidden md:block text-left">
-              <p className="text-xs font-semibold text-white leading-tight">{user?.name}</p>
-              <p className="text-2xs text-forest-100 leading-tight">{ROLE_LABELS[user?.role] || 'Utilisateur'}</p>
+              <p className="text-xs font-semibold text-ink-900 leading-tight">{user?.name}</p>
+              <p className="text-2xs text-ink-500 leading-tight">{ROLE_LABELS[user?.role] || 'Utilisateur'}</p>
             </div>
-            <ChevronDown size={14} className="hidden md:block text-forest-100" />
+            <ChevronDown size={14} className="hidden md:block text-ink-400" />
           </button>
 
           {showUserMenu && (

@@ -75,10 +75,11 @@
   --color-ink-900: #232523;
   --color-ink-950: #111211;
 
-  --color-cream-50: #fbfaf7;
-  --color-cream-100: #f4f0e6;
-  --color-cream-200: #eae2cd;
-  --color-cream-300: #ded1ae;
+  /* Refonte du 17 nov. 2026 : tons clairs neutres (gris chaud) au lieu du beige */
+  --color-cream-50: #f9faf8;
+  --color-cream-100: #f2f4f1;
+  --color-cream-200: #e4e8e3;
+  --color-cream-300: #ced5cd;
   --color-cream-400: #d1be8e;
   --color-cream-500: #beaa75;
   --color-cream-600: #aa9361;
@@ -94,9 +95,9 @@
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1rem;
 
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03);
+  --shadow-card: 0 1px 2px rgba(16, 32, 22, 0.04), 0 0 0 1px rgba(16, 32, 22, 0.02);
   --shadow-card-hover:
-    0 4px 6px -1px rgba(0, 0, 0, 0.08), 0 2px 4px -1px rgba(0, 0, 0, 0.04);
+    0 6px 16px -4px rgba(16, 32, 22, 0.1), 0 2px 4px -2px rgba(16, 32, 22, 0.05);
   --shadow-soft-lg:
     0 10px 25px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -2px rgba(0, 0, 0, 0.03);
   --shadow-soft-md:
@@ -182,11 +183,11 @@
 }
 
 @utility app-sidebar {
-  /* Identité ALLAKRO : barre latérale et en-tête verts (texte clair, contraste élevé) */
+  /* Identité ALLAKRO : barre latérale verte profonde (texte clair, contraste élevé) */
   background: linear-gradient(
     180deg,
-    var(--color-forest-800) 0%,
-    var(--color-forest-950) 100%
+    #173a26 0%,
+    #0f2619 100%
   );
   color: var(--color-forest-100);
 }
@@ -235,44 +236,38 @@
 }
 
 @utility app-header {
-  background: linear-gradient(
-    90deg,
-    var(--color-forest-700) 0%,
-    var(--color-forest-600) 100%
-  );
-  color: #fff;
+  /* Refonte du 17 nov. 2026 : en-tête blanc, fin filet ; le vert reste sur la barre latérale */
+  background: rgb(255 255 255 / 0.92);
+  backdrop-filter: saturate(1.4) blur(8px);
+  color: var(--color-ink-800);
 }
 
 @utility header-btn {
   @apply rounded-lg p-2 transition-colors;
-  color: rgb(255 255 255 / 0.88);
+  color: var(--color-ink-600);
   &:hover {
-    background-color: rgb(255 255 255 / 0.14);
-    color: #fff;
+    background-color: var(--color-ink-100);
+    color: var(--color-ink-900);
   }
 }
 
 @utility header-search {
   @apply w-full pl-9 pr-3 py-2 text-base sm:text-sm rounded-lg transition-all;
-  background-color: rgb(255 255 255 / 0.13);
-  border: 1px solid rgb(255 255 255 / 0.22);
-  color: #fff;
+  background-color: var(--color-ink-50);
+  border: 1px solid var(--color-ink-200);
+  color: var(--color-ink-800);
   &::placeholder {
-    color: rgb(220 238 224 / 0.8);
+    color: var(--color-ink-400);
   }
   &:focus {
     background-color: #fff;
-    border-color: transparent;
-    color: var(--color-ink-800);
-  }
-  &:focus::placeholder {
-    color: var(--color-ink-400);
+    border-color: var(--color-forest-400);
   }
 }
 
 @utility card {
-  /* Card */
-  @apply bg-white rounded-xl shadow-card border border-ink-100/60;
+  /* Card : surface blanche, filet net, ombre très légère */
+  @apply bg-white rounded-xl shadow-card border border-ink-200/70;
   transition: box-shadow 0.2s ease;
 }
 
@@ -345,7 +340,12 @@
 }
 
 @utility label-base {
-  @apply block text-sm font-medium text-ink-700 mb-1.5;
+  @apply block text-[13px] font-medium text-ink-700 mb-1.5;
+}
+
+/* Titre de section dans une carte : titre, description courte, actions à droite */
+@utility section-titre {
+  @apply text-[15px] font-semibold tracking-tight text-ink-900;
 }
 
 @utility text-balance {
@@ -545,8 +545,16 @@
     border-color: var(--dark-border);
   }
   html[data-theme='dark'] .app-header {
-    background: linear-gradient(90deg, #16301f 0%, #1d3d29 100%);
+    background: rgb(20 29 23 / 0.92);
     border-color: var(--dark-border);
+    color: var(--dark-text);
+  }
+  html[data-theme='dark'] .header-btn { color: var(--dark-text-secondary); }
+  html[data-theme='dark'] .header-btn:hover { background-color: var(--dark-surface-raised); color: var(--dark-text); }
+  html[data-theme='dark'] .header-search {
+    background-color: var(--dark-surface);
+    border-color: var(--dark-border);
+    color: var(--dark-text);
   }
   html[data-theme='dark'] .header-search:focus {
     background-color: var(--dark-surface);

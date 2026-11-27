@@ -1,17 +1,16 @@
 """Listes paginées par le serveur : page, recherche (sans accents), tri, filtres, indicateurs sur toutes les lignes filtrées."""
 from apps.core.testing import HIER, ApiTestCase, jour
-from apps.finances.models import Salaire
 
 
 class PaginationDepensesTests(ApiTestCase):
     def setUp(self):
         super().setUp()
         self.referentiel()
-        self.carburant = self.post('categories-depenses/', {'libelle': 'Carburant'})
-        self.entretien = self.post('categories-depenses/', {'libelle': 'Entretien'})
+        self.carburant = self.categorie_depense('Carburant')
+        self.engrais = self.categorie_depense('Engrais')  # catégorie proposée d'office (Dépenses plantation ; Carburant est en Prévisions)
         for i in range(30):
-            self.post('depenses/', {'designation': f'Dépense {i:02d}' + (' Réparation' if i % 5 == 0 else ''), 'categorie_id': (self.carburant if i % 2 else self.entretien)['id'],
-                                    'bloc_id': self.bloc['id'], 'date': HIER, 'montant_total': 1000 + i})
+            self.post('depenses/', {'designation': f'Dépense {i:02d}' + (' Réparation' if i % 5 == 0 else ''), 'categorie_id': (self.carburant if i % 2 else self.engrais)['id'],
+                                    'campement_id': self.campement['id'], 'date': HIER, 'montant_total': 1000 + i})
 
     def test_pages_et_totaux(self):
         premiere = self.get('depenses/?page=1&page_size=10')
@@ -43,7 +42,8 @@ class PaginationDepensesTests(ApiTestCase):
         self.assertEqual(self.get('depenses/?page=1&page_size=5&ordering=colonne_inconnue')['count'], 30)  # clé inconnue ignorée
         self.assertEqual(self.get(f"depenses/?page=1&categorie_id={self.carburant['id']}")['count'], 15)
         self.assertEqual(self.get(f"depenses/totaux/?categorie_id={self.carburant['id']}")['nombre'], 15)
-        self.assertEqual(self.get(f"depenses/?page=1&bloc_id={self.bloc2['id']}")['count'], 0)
+        self.assertEqual(self.get(f"depenses/?page=1&campement_id={self.campement['id']}")['count'], 30)
+        self.assertEqual(self.get('depenses/?page=1&rubrique=PREVISIONS')['count'], 15)  # Carburant : rubrique Prévisions
         self.assertEqual(self.get(f'depenses/?page=1&date_debut={jour(5)}')['count'], 0)
 
     def test_parametres_invalides_et_taille_plafonnee(self):
@@ -52,62 +52,23 @@ class PaginationDepensesTests(ApiTestCase):
         self.assertEqual(self.get('depenses/?page=1&page_size=100000')['page_size'], 200)  # plafond
         self.assertEqual(self.client.get('/api/v1/depenses/?q=%27%20OR%201%3D1%3B--').status_code, 200)  # texte inerte, aucune injection
 
-    def test_le_perimetre_du_superviseur_s_applique_aux_pages_et_aux_totaux(self):
-        campement_b = self.post('campements/', {'nom': 'Camp B', 'plantation_id': self.plantation['id'], 'superficie': 10,
-                                                                'responsable_id': self.admin.personne_id})
-        bloc_b = self.post('blocs/', {'nom': 'B1', 'campement_id': campement_b['id'], 'superficie': 5, 'nombre_plantes': 10})
-        self.post('depenses/', {'designation': 'Ailleurs', 'categorie_id': self.carburant['id'], 'bloc_id': bloc_b['id'], 'date': HIER, 'montant_total': 777})
-        self.assertEqual(self.get('depenses/?page=1')['count'], 31)
-        self.login(self.superviseur.username)
-        self.assertEqual(self.get('depenses/?page=1')['count'], 30)
-        self.assertEqual(self.get('depenses/totaux/')['nombre'], 30)
-        self.assertEqual(self.get('depenses/?page=1&q=ailleurs')['count'], 0)
-
 
 class PaginationAutresListesTests(ApiTestCase):
     def setUp(self):
         super().setUp()
         self.ids = self.referentiel()
 
-    def test_remunerations_statuts_totaux_et_a_payer(self):
-        a = self.creer_travail([self.ids[0]], quantite=10, prix_unitaire=1000)   # 10 000
-        b = self.creer_travail([self.ids[1]], quantite=20, prix_unitaire=1000)   # 20 000
-        c = self.creer_travail([self.ids[2]], quantite=30, prix_unitaire=1000)   # 30 000
-        sa, sb, sc = (Salaire.objects.get(travail_id=t['id']) for t in (a, b, c))
-        self.post('paiements-salaire/', {'salaire_id': sa.pk, 'montant': 10000, 'type_paiement': 'ESPECES'})     # payée
-        self.post('paiements-salaire/', {'salaire_id': sb.pk, 'montant': 5000, 'type_paiement': 'ESPECES'})      # partielle
-        self.post(f"travaux/{c['id']}/annuler/", {}, status=200)                                                   # annulée
-        d = self.creer_travail([self.ids[3]], quantite=40, prix_unitaire=1000)                                     # non payée
-        for statut, attendu in (('PAYEE', 1), ('PARTIELLE', 1), ('ANNULEE', 1), ('NON_PAYEE', 1)):
-            liste = self.get(f'salaires/?page=1&statut={statut}')
-            self.assertEqual(liste['count'], attendu, statut)
-            self.assertEqual({r['statut'] for r in liste['results']}, {statut})
-        self.assertEqual(self.client.get('/api/v1/salaires/?page=1&statut=BIDON').status_code, 400)
-        # Indicateurs : rémunérations non annulées (10 000 + 20 000 + 40 000 dus ; 15 000 payés ; 55 000 de reste ; 2 à régler)
-        totaux = self.get('salaires/totaux/')
-        self.assertEqual((totaux['du'], totaux['paye'], totaux['reste'], totaux['a_payer']), (70000.0, 15000.0, 55000.0, 2))
-        self.assertEqual(self.get('salaires/?page=1&a_payer=1')['count'], 2)
-        # Tri par reste décroissant
-        restes = [r['reste'] for r in self.get('salaires/?page=1&ordering=-reste&a_payer=1')['results']]
-        self.assertEqual(restes, sorted(restes, reverse=True))
-        # Totaux qui suivent les filtres
-        self.assertEqual(self.get('salaires/totaux/?statut=NON_PAYEE')['du'], 40000.0)
-        self.assertEqual(d['montant_total'], 40000.0)
-
-    def test_paiements_pagines_et_totaux(self):
-        travail = self.creer_travail([self.ids[0]], quantite=10, prix_unitaire=1000)
-        salaire = Salaire.objects.get(travail_id=travail['id'])
-        premier = self.post('paiements-salaire/', {'salaire_id': salaire.pk, 'montant': 3000, 'type_paiement': 'ESPECES', 'reference': 'REF-A'})
-        self.post('paiements-salaire/', {'salaire_id': salaire.pk, 'montant': 2000, 'type_paiement': 'ESPECES'})
-        self.post(f"paiements-salaire/{premier['id']}/annuler/", {}, status=200)
-        totaux = self.get('paiements-salaire/totaux/')
-        self.assertEqual((totaux['valides'], totaux['annules'], totaux['montant']), (1, 1, 2000.0))
-        liste = self.get('paiements-salaire/?page=1&page_size=10&ordering=-montant')
-        self.assertEqual([r['montant'] for r in liste['results']], [3000.0, 2000.0])
-        self.assertEqual(self.get(f"paiements-salaire/?page=1&q={premier['numero']}")['count'], 1)
+    def test_paiements_de_campement_pagines_recherche_et_tri(self):
+        self.creer_travail(quantite=100, prix_unitaire=1000, date_travail=jour(0))  # 100 000 dus
+        paiements = [self.post('paiements-campement/', {'campement_id': self.campement['id'], 'montant': m, 'type_paiement': 'ESPECES',
+                                                         'reference': f'REF-{m}'}) for m in (3000, 2000, 5000)]
+        liste = self.get('paiements-campement/?page=1&page_size=2&ordering=-montant')
+        self.assertEqual((liste['count'], [r['montant'] for r in liste['results']]), (3, [5000.0, 3000.0]))
+        self.assertEqual(self.get(f"paiements-campement/?page=1&q={paiements[1]['numero']}")['count'], 1)
+        self.assertEqual(self.get('paiements-campement/?page=1&q=REF-5000')['count'], 1)
 
     def test_achats_statuts_et_totaux(self):
-        base = {'particulier_nom': 'Koné', 'designation': 'Bois', 'unite_poids': 'kg', 'date_achat': HIER, 'bloc_id': self.bloc['id']}
+        base = {'particulier_nom': 'Koné', 'designation': 'Bois', 'unite_poids': 'kg', 'date_achat': HIER, 'campement_id': self.campement['id']}
         self.post('achats-particuliers/', {**base, 'poids': 10, 'prix_unitaire': 100, 'montant_verse': 1000})           # payé
         self.post('achats-particuliers/', {**base, 'particulier_nom': 'Yao', 'poids': 20, 'prix_unitaire': 100, 'montant_verse': 500})  # partiel
         self.post('achats-particuliers/', {**base, 'particulier_nom': 'Brou', 'poids': 30, 'prix_unitaire': 100})        # non payé
@@ -118,21 +79,17 @@ class PaginationAutresListesTests(ApiTestCase):
         self.assertEqual(self.get('achats-particuliers/?page=1&q=kone')['count'], 1)  # « Koné » sans accent
         self.assertEqual(self.get('achats-particuliers/totaux/?statut=NON_PAYEE')['total'], 3000.0)
 
-    def test_personnes_filtre_fonction_recherche_et_pas_de_doublon(self):
-        autre = self.post('fonctions/', {'libelle': 'Chef de chantier'})
-        self.post('personnes/', {'nom': 'Zadi', 'prenom': 'Paul', 'telephone': '07 55 55 55 55', 'fonction_id': autre['id'], 'bloc_id': self.bloc['id']})
+    def test_personnes_recherche_et_pas_de_doublon(self):
+        self.post('personnes/', {'nom': 'Zadi', 'prenom': 'Paul', 'telephone': '07 55 55 55 55'})
         tous = self.get('personnes/?page=1&page_size=50')
-        self.assertEqual(tous['count'], 7)  # 2 comptes + 4 personnes du référentiel + Zadi
-        self.assertEqual(len({r['id'] for r in tous['results']}), 7)
-        self.assertEqual(self.get(f"personnes/?page=1&fonction_id={autre['id']}")['count'], 1)
-        self.assertEqual(self.get('personnes/?page=1&q=chef chantier')['count'], 1)   # recherche sur la fonction
+        self.assertEqual(tous['count'], 3)  # 2 personnes des comptes + Zadi (responsable sans compte)
+        self.assertEqual(len({r['id'] for r in tous['results']}), 3)
         self.assertEqual(self.get('personnes/?page=1&q=zadi')['count'], 1)
-        self.assertEqual(self.get('personnes/totaux/')['nombre'], 7)
         self.assertEqual([r['nom'] for r in self.get('personnes/?page=1&ordering=-nom&page_size=1')['results']], ['Zadi'])
 
     def test_mouvements_de_stock_totaux_et_recherche(self):
         produit = self.post('produits/', {'nom': 'Engrais', 'unite': 'kg', 'stock_minimum': 0, 'prix_unitaire': 1})
-        mvt = {'produit_id': produit['id'], 'bloc_id': self.bloc['id'], 'date': HIER, 'motif': 'Réception'}
+        mvt = {'produit_id': produit['id'], 'campement_id': self.campement['id'], 'date': HIER, 'motif': 'Réception'}
         self.post('mouvements-stock/', {**mvt, 'type_mouvement': 'ENTREE', 'quantite': 100})
         self.post('mouvements-stock/', {**mvt, 'type_mouvement': 'SORTIE', 'quantite': 10, 'motif': 'Épandage'})
         self.post('mouvements-stock/', {**mvt, 'type_mouvement': 'AJUSTEMENT', 'quantite': -5, 'motif': 'Inventaire'})
@@ -143,7 +100,7 @@ class PaginationAutresListesTests(ApiTestCase):
 
     def test_travaux_pages_recherche_et_tri(self):
         for i in range(12):
-            self.creer_travail([self.ids[i % 4]], quantite=i + 1, prix_unitaire=100)
+            self.creer_travail(quantite=i + 1, prix_unitaire=100)
         page = self.get('travaux/?page=2&page_size=5&ordering=-montant_total')
         self.assertEqual((page['count'], page['pages'], len(page['results'])), (12, 3, 5))
         montants = [r['montant_total'] for r in self.get('travaux/?page=1&page_size=12&ordering=-montant_total')['results']]
@@ -158,5 +115,3 @@ class PaginationAutresListesTests(ApiTestCase):
         self.assertGreater(page['count'], 5)
         self.assertGreaterEqual(self.get('journal/?page=1&q=journal essai')['count'], 1)
         self.assertEqual(self.get('journal/?page=1&page_size=3&ordering=-timestamp')['results'][0]['id'], self.get('journal/')[0]['id'])
-        self.login(self.superviseur.username)
-        self.assertEqual(self.client.get('/api/v1/journal/?page=1').status_code, 403)

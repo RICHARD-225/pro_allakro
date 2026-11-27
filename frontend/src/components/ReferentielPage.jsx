@@ -1,14 +1,11 @@
 import { useState, useEffect } from 'react';
 import { Plus, Lock, Power, PowerOff } from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
-import AutoCodeInput from '@/components/AutoCodeInput';
 import RowActions from '@/components/RowActions';
 import { DataTable, Badge, Button, ErrorState, Modal, Input, Select } from '@/components/ui';
 import { useToast } from '@/contexts/ToastContext';
-import { useAuth } from '@/contexts/AuthContext';
 import { useSuppression } from '@/hooks/useSuppression';
 import { showServerErrors } from '@/utils/errors';
-import { ROLE } from '@/constants';
 
 const valeurAffichee = (f, row) => {
   if (f.type === 'boolean') return row[f.key] ? 'Oui' : 'Non';
@@ -22,8 +19,6 @@ const valeurAffichee = (f, row) => {
  * - fields : champs supplémentaires [{ key, label, options?, type?: 'boolean' | 'number', default?, hint? }]
  */
 export default function ReferentielPage({ title, subtitle, icon, service, itemLabel, placeholder, fields = [], libelleHint }) {
-  const { user } = useAuth();
-  const isBoss = user?.role === ROLE.BIG_BOSS;
   const emptyForm = () => ({ libelle: '', ...Object.fromEntries(fields.map((f) => [f.key, f.default ?? ''])) });
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -45,7 +40,7 @@ export default function ReferentielPage({ title, subtitle, icon, service, itemLa
   const { demander, dialogue } = useSuppression({
     supprimer: (row) => service.remove(row.id),
     apres: (row) => setData((d) => d.filter((x) => x.id !== row.id)),
-    message: (row) => `Supprimer « ${row.libelle} » (${row.code}) ? Un élément déjà utilisé ne peut pas être supprimé : désactivez-le plutôt.`,
+    message: (row) => `Supprimer « ${row.libelle} » ? Un élément déjà utilisé ne peut pas être supprimé : désactivez-le plutôt.`,
     succes: (row) => `« ${row.libelle} » supprimé(e)`,
   });
 
@@ -67,7 +62,7 @@ export default function ReferentielPage({ title, subtitle, icon, service, itemLa
       const item = enModification ? await service.update(edition.id, payload) : await service.create(payload);
       setData((d) => (enModification ? d.map((x) => (x.id === item.id ? item : x)) : [item, ...d]));
       setEdition(null);
-      toast.success(enModification ? `« ${item.libelle} » modifié(e)` : `${itemLabel} « ${item.libelle} » ajouté(e) — code ${item.code}`);
+      toast.success(enModification ? `« ${item.libelle} » modifié(e)` : `${itemLabel} « ${item.libelle} » ajouté(e)`);
     } catch (err) {
       showServerErrors(err, { setFormErrors, toast });
     } finally {
@@ -92,7 +87,6 @@ export default function ReferentielPage({ title, subtitle, icon, service, itemLa
         {row.systeme && <Lock size={12} className="text-ink-400" aria-label="Élément système" />}
       </span>
     ) },
-    { key: 'code', header: 'Code', sortable: true, render: (row) => <span className="text-xs font-medium tabular-nums text-forest-700">{row.code}</span> },
     ...fields.map((f) => ({
       key: f.key, header: f.label, sortable: f.type === 'number', mobile: false,
       render: (row) => (f.type === 'number' ? <span className="tabular-nums">{valeurAffichee(f, row)}</span> : valeurAffichee(f, row)),
@@ -102,11 +96,11 @@ export default function ReferentielPage({ title, subtitle, icon, service, itemLa
 
   const ActionsCell = ({ row }) => (row.systeme
     ? <span className="text-xs text-ink-500">Automatique</span>
-    : !isBoss ? null : (
+    : (
       <RowActions
         onEdit={() => ouvrir(row)}
         menu={[{ label: row.actif ? 'Désactiver' : 'Activer', icon: row.actif ? PowerOff : Power, onClick: () => toggleActif(row) }]}
-        onDelete={isBoss ? () => demander(row) : undefined}
+        onDelete={() => demander(row)}
       />
     ));
 
@@ -118,17 +112,17 @@ export default function ReferentielPage({ title, subtitle, icon, service, itemLa
         title={title}
         subtitle={subtitle}
         icon={icon}
-        actions={isBoss ? <Button size="sm" onClick={() => ouvrir()}><Plus size={16} /> Ajouter</Button> : undefined}
+        actions={<Button size="sm" onClick={() => ouvrir()}><Plus size={16} /> Ajouter</Button>}
       />
       {/* Clic sur une ligne : ouvre la modification (sauf élément système, verrouillé) */}
       <DataTable
         columns={columns}
         data={data}
         loading={loading}
-        searchKeys={['code', 'libelle']}
+        searchKeys={['libelle']}
         actions={ActionsCell}
-        onRowClick={(row) => { if (isBoss && !row.systeme) ouvrir(row); }}
-        emptyAction={isBoss ? <Button size="sm" onClick={() => ouvrir()}><Plus size={14} /> Ajouter</Button> : undefined}
+        onRowClick={(row) => { if (!row.systeme) ouvrir(row); }}
+        emptyAction={<Button size="sm" onClick={() => ouvrir()}><Plus size={14} /> Ajouter</Button>}
       />
       {dialogue}
 
@@ -145,7 +139,6 @@ export default function ReferentielPage({ title, subtitle, icon, service, itemLa
         }
       >
         <div className="space-y-4">
-          {enModification ? <Input label="Code" value={edition.code} disabled readOnly /> : <AutoCodeInput service={service} />}
           <Input
             label="Libellé"
             required

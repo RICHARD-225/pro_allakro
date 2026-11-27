@@ -60,7 +60,7 @@ npm install        # première fois
 npm run dev
 ```
 
-Comptes de démonstration (base rechargée par `seed_allakro`) : `admin@allakro.com` / `Allakro@2025` (Super admin), `k.jean@allakro.com` / `Superviseur@2025` (Superviseur). Ils ne servent **qu'aux bases de démonstration** ; ceux de `allakro_db` sont ceux de l'utilisateur.
+Compte de démonstration (base rechargée par `seed_allakro`) : `admin@allakro.com` / `Allakro@2025` (le Superviseur, compte unique depuis la refonte client). Ils ne servent **qu'aux bases de démonstration** ; ceux de `allakro_db` sont ceux de l'utilisateur.
 
 Commandes utiles (depuis `backend\`) : `manage.py check` ; `manage.py makemigrations --check --dry-run` ; `manage.py test apps --parallel 1` (environ 5 minutes ; crée une base de test PostgreSQL) ; `manage.py seed_allakro [--reset]` (⚠ `--reset` efface tout) ; `manage.py generer_remunerations [--appliquer]`. Depuis `frontend\` : `npm run build`.
 
@@ -79,7 +79,7 @@ apps\
                    management\commands\seed_allakro.py (données de démonstration)
   exploitation\    activités (types de travail), travaux, participants ; services.py (équipe + rémunération d'un travail) ;
                    management\commands\generer_remunerations.py
-  finances\        catégories, dépenses, salaires (= rémunérations), paiements (annulables), prévisions (table conservée, sans API) ;
+  finances\        catégories, dépenses, salaires (= rémunérations), paiements (annulables), prévisions (table conservée pour plus tard, sans API) ;
                    paiements.py (TOUTES les règles de paiement), calculs.py (statuts, situation après paiement), recus.py (PDF),
                    historique.py, tableau_de_bord.py, rapports\ (Excel : donnees.py, classeur.py, perimetre.py)
   stock\           produits, mouvements ; achats\ vendeurs (particuliers), achats, règlements
@@ -133,7 +133,7 @@ index.css              classes de composants, thème sombre, styles du reçu et 
 
 - **CSRF** : tout POST / PATCH / PUT / DELETE de l'API exige `X-CSRFToken` (cookie `csrftoken`) ; l'interface le fait via `frontend/src/api/client.js`. Les scripts qui appellent l'API doivent faire de même (voir `outils_tests/e2e_complet.mjs`, helper `api`).
 - **Sessions** : jetons en cookies httpOnly ; déconnexion et rotation révoquent (table `jeton_revoque`) ; `utilisateur.token_version` à incrémenter (`jetons.invalider_sessions`) quand un compte change de mot de passe / rôle / état.
-- **Périmètre par campement** : un superviseur ne voit que le campement de sa fiche (`Utilisateur.campements_autorises()`). Tout nouveau viewset qui expose des données d'un campement **doit** définir `perimetre_lookup` (ou redéfinir `perimetre()`) dans `BaseViewSet` ; tout nouvel écran de synthèse doit passer par `accounts.permissions.forcer_perimetre`. La structure (plantations, campements, activités, catégories) = Super admin (`big_boss_actions`).
+- **Compte unique (depuis la phase 5 de la refonte client, 10 nov. 2026)** : seul le rôle Superviseur (`big_boss`) se connecte ; l'authentification (`CustomJWTAuthentication`, `LoginView`) refuse tout autre compte. Il n'y a **plus** de périmètre par campement ni d'actions réservées : `perimetre_lookup`, `forcer_perimetre`, `big_boss_actions`, `IsBigBoss` et `campements_autorises` ont été supprimés ; un nouveau viewset n'a rien à déclarer à ce sujet.
 - **CSP** : l'API répond `default-src 'none'` ; l'interface de production n'autorise aucun script en ligne ni externe : ne pas ajouter de script ou de ressource venant d'ailleurs sans mettre à jour `vite.config.js` et `deploy/nginx.conf`.
 - **Base** : les contraintes `CHECK` refusent les montants et quantités aberrants : tester toute nouvelle règle avec elles.
 - **Mots de passe** : 10 caractères, minuscule + majuscule + chiffre.
@@ -150,17 +150,30 @@ index.css              classes de composants, thème sombre, styles du reçu et 
 - **Mot de passe oublié** : `accounts/reinitialisation.py` ; jeton haché, 30 min, usage unique ; envoi SMTP via `EMAIL_*` (Mailpit en dev).
 - **Sauvegardes** : `deploy/sauvegarde_postgres.py --chiffrer --copie <dossier>` (clé `SAUVEGARDE_CLE`, à conserver aussi hors de la machine) ; tâche planifiée quotidienne vers `C:\Users\HP\OneDrive\Sauvegardes ALLAKRO`.
 - **Test d'intrusion interne** : `outils_tests/pentest.py` (instance en mode production sur le port 8002) ; ce n'est pas un test externe indépendant.
-- **Responsable de campement (13 oct. 2026)** : toujours un utilisateur superviseur actif (`CampementSerializer`, route `campements/responsables/`) ; un responsable peut gérer plusieurs campements et `Utilisateur.campements_autorises()` en tient compte (campement du bloc + campements dont il est responsable). Les blocs sont Super admin seulement en écriture. Champs mot de passe : bouton œil dans `components/ui/Input.jsx`. Vérification navigateur : `outils_tests/verif_roles.mjs`.
+- *(Caduc depuis la refonte client, phases 4 et 5)* **Responsable de campement (13 oct. 2026)** : toujours un utilisateur superviseur actif (`CampementSerializer`, route `campements/responsables/`) ; un responsable peut gérer plusieurs campements et `Utilisateur.campements_autorises()` en tient compte (campement du bloc + campements dont il est responsable). Les blocs sont Super admin seulement en écriture. Champs mot de passe : bouton œil dans `components/ui/Input.jsx`. Vérification navigateur : `outils_tests/verif_roles.mjs`.
 - **Déploiement Render + Neon (14 oct. 2026, préparé, NON déployé)** : `render.yaml`, `deploy/RENDER.md`, `DATABASE_URL` (`apps/core/config_db.py`), `manage.py initialiser_production` (rôles + 2 comptes Super admin depuis `BIG_BOSS_n_*`), lien mot de passe oublié masqué par `VITE_MOT_DE_PASSE_OUBLIE=false`. Base vide, gratuit, test client. Simulation locale : `outils_tests/simuler_render.py`.
-- **Exploitation (15 oct. 2026, branche `exploitation`)** : un campement a toujours un responsable (superviseur ou Super admin) ; périmètre d'un superviseur = campements dont il est responsable (`Utilisateur.campements_autorises`) ; ouvriers enregistrés au campement (`campement_id`, `bloc_id` hérité) ; blocs créables par le responsable ; vue globale « tous mes campements » (`forcer_perimetre` renvoie une liste) ; page `/exploitation` (arbre + onglets) et fiches `/plantations/:id`, `/campements/:id` ; fenêtres de saisie dans `components/exploitation/` ; migration `core.0009`. Vérification : `outils_tests/verif_exploitation.mjs`, `balayage_pages.mjs`, E2E 202.
+- *(Droits par campement caducs depuis la phase 5)* **Exploitation (15 oct. 2026, branche `exploitation`)** : un campement a toujours un responsable (superviseur ou Super admin) ; périmètre d'un superviseur = campements dont il est responsable (`Utilisateur.campements_autorises`) ; ouvriers enregistrés au campement (`campement_id`, `bloc_id` hérité) ; blocs créables par le responsable ; vue globale « tous mes campements » (`forcer_perimetre` renvoie une liste) ; page `/exploitation` (arbre + onglets) et fiches `/plantations/:id`, `/campements/:id` ; fenêtres de saisie dans `components/exploitation/` ; migration `core.0009`. Vérification : `outils_tests/verif_exploitation.mjs`, `balayage_pages.mjs`, E2E 202.
 - **Non fait** (à ne pas annoncer comme fait) : double authentification (reportée par l'utilisateur), test d'intrusion externe, envoi réel de courrier, vérification de la synchronisation OneDrive, CI GitHub jamais exécutée, mise en ligne.
 
 ---
 
+## 4 quinquies. Refonte client (novembre 2026, branche `refonte-client`)
+
+- **À lire d'abord** : `SPEC_REFONTE.md` (décisions, règles, phases 0 à 5) et `SUIVI_CLIENT.md` (état des besoins B1 à B8). Les règles de la section 5 ci-dessous changent au fil des phases (personnes, équipes et rémunérations disparaissent en phase 4).
+- **Phase 1 faite (8 nov.)** : code de bloc jamais affiché (nom seul) ; compte principal « Superviseur » (code `big_boss`), ancien rôle « Responsable de campement » (code `superviseur`) ; page Utilisateurs masquée. Dans le code, « Super admin » des commentaires désigne le compte principal.
+- **Phase 2 faite (8 nov.)** : saisie d'activité (`pages/travaux/SaisieActivite.jsx`, API `travaux/saisie-groupee/` et `travaux/disponibilites/`, règles dans `exploitation/plafonds.py`) ; règles appliquées aux travaux sans personne (transition jusqu'à la phase 4).
+- **Phase 3 faite (8 nov.)** : paiements par campement et état mensuel (`finances/campements.py` = toutes les règles ; `views_campements.py` ; `components/bilan/EtatCampements.jsx`, `PaiementCampementModal.jsx` ; Excel « État par campement », « Paiements campements » ; migration `finances.0011`). Dû = saisies d'activité (travaux sans personne).
+- **Phase 4 faite (8 nov.)** : personnel, équipes, participants, salaires, rémunérations et paiements de salaire **supprimés** (code, écrans, tables ; migrations `core.0012`, `exploitation.0007`, `finances.0013`, `0014`, destructives). Un travail = une saisie ; responsable du campement = une personne sans compte obligatoire ; capacité d'un bloc jamais sous ses saisies (`plafonds.plus_forte_saisie_mensuelle`). Ce que la section 5 dit des personnes, équipes et rémunérations est **caduc**. Tests : backend 158, E2E 152/152.
+- **Phase 5 (code) faite (10 nov.)** : **un seul rôle, le Superviseur** (`big_boss`, un ou deux identifiants). Plus de droits par campement, plus d'API `utilisateurs/` ni `roles/`, plus de page Utilisateurs ; anciens comptes de responsable désactivés (`accounts.0007`). Secours : `debloquer_compte`, `definir_mot_de_passe`, ou `BIG_BOSS_n_REINITIALISER=oui` au démarrage (Render). Le seul compte de démonstration est `admin@allakro.com`.
+- **Raccordement aux besoins (13 nov.)** : statut d'une saisie = **Valide / Annulé** (plus de date de fin) ; **un seul calcul du reste à payer** (`finances/campements.situation_groupe`, mois précédents compris) pour le tableau de bord, le Bilan, l'Excel et la clôture ; fiche campement avec onglet **Compte** (situation mois par mois, paiements, « Payer », **relevé PDF**) ; **dernier prix** et **unité de l'activité** proposés à la saisie ; feuille Excel **« Tableau par bloc »** (format de la feuille du client) ; table `bilan_mensuel` supprimée, `prevision` gardée pour plus tard. `allakro_db` sauvegardée, migrée et remise à zéro le 13 nov. Détail : `ALLAKRO_MODIFICATIONS.md` 15.7.
+- **Suivant** : régénérer les guides utilisateur (`Desktop\Guide ALLAKRO\source`, hors dépôt) : textes et captures décrivent encore l'ancien fonctionnement.
+- Piège de test : `seed_allakro --reset` garde les comptes créés par les scripts ; `verif_exploitation.mjs` et l'E2E veulent une base `allakro_demo` neuve (supprimer puis recréer).
+- Piège de test : le serveur de test 8001 tourne en `--noreload` (le relancer après une modification du backend) et doit recevoir `CSRF_TRUSTED_ORIGINS=http://localhost:5180`, sinon toute connexion échoue en 403 CSRF.
+
 ## 5. Règles métier à connaître (résumé ; le détail est dans `ALLAKRO_DOC.md` partie 3.5)
 
 - **Tout se saisit sur un bloc** (le campement est déduit). Hiérarchie Plantation → Campement (a un **responsable**) → Bloc. Nombre de plantes obligatoire sur un bloc.
-- **Travaux :** activités fixes (OUVERTURES … AUTRE, « AUTRE » exige un nom). L'**équipe se crée dans le travail** (plusieurs personnes → nom d'équipe + **chef** choisi parmi elles ; une seule → **responsable**). **Statut du travail seul** : À venir → En cours → Terminé selon les dates, Annulé à la main. **Le travail n'expose aucun statut de paiement** (seulement `remuneration {id, montant_du}`).
+- **Travaux :** activités fixes (OUVERTURES … AUTRE, « AUTRE » exige un nom). L'**équipe se crée dans le travail** (plusieurs personnes → nom d'équipe + **chef** choisi parmi elles ; une seule → **responsable**). **Statut du travail seul** : *(caduc : depuis le 13 nov. 2026, une saisie est Valide ou Annulée)*. **Le travail n'expose aucun statut de paiement** (seulement `remuneration {id, montant_du}`).
 - **Une rémunération par travail** (contrainte base), créée et tenue à jour automatiquement : montant du travail (quantité × prix), au chef ou au responsable. Aucune règle de rémunération configurable (la table `regle_remuneration` est vide et inutilisée). **Une rémunération ne se modifie jamais** (PUT/PATCH → 405) : on corrige le travail, ou on annule puis on ressaisit une saisie manuelle.
 - **Annuler un travail** : possible **à tout moment, quel que soit son statut** (cascade atomique : rémunération annulée, **paiements valides annulés** avec le motif « Travail annulé », leurs dépenses supprimées ; historique et journal conservés). **Rétablir** remet le travail, sa rémunération et les paiements annulés avec lui. **Supprimer** (Super admin) refusé dès qu'un paiement a existé, même annulé. **Tout ce qui est annulé ne compte plus** (totaux, tableau de bord, Excel) et n'est plus payable.
 - **Paiements :** liste « Nouveau paiement » = rémunérations à solde positif avec « Payer » ; paiement **partiel** possible, jamais au-delà du reste ; bénéficiaire = chef (par défaut), un membre ou la personne seule ; membres « Payé via le chef d'équipe » ; **référence et observation** stockées. Chaque paiement crée **sa dépense** (catégorie `CAT-SAL`). **Annuler un paiement** : garde l'historique, supprime sa dépense, remonte le reste. Avance à la création du travail = un paiement. **Réactiver un paiement annulé** (`reactiver_paiement` : recrée sa dépense ; refusé si rémunération annulée ou reste insuffisant).
@@ -176,9 +189,9 @@ index.css              classes de composants, thème sombre, styles du reçu et 
 
 ## 6. Comment vérifier un changement (procédure suivie)
 
-1. `manage.py check` et `makemigrations --check --dry-run` ; `manage.py test apps --parallel 1` (**155 tests**, tous verts à la dernière vérification).
+1. `manage.py check` et `makemigrations --check --dry-run` ; `manage.py test apps --parallel 1` (**186 tests** au 8 nov. 2026, tous verts à la dernière vérification).
 2. `npm run build` dans `frontend\` **et** `npm run lint` (ESLint ; le build Vite **ne détecte pas** un composant ou une constante non importés : l'erreur n'apparaît qu'à l'exécution).
-3. Base de démonstration séparée + serveurs 8001 / 5180 + Edge 9333, puis `node outils_tests\e2e_complet.mjs` (**197 vérifications**, tous verts) — marche à suivre dans `outils_tests\README.md`. Recharger la base (`seed_allakro --reset` avec `DB_NAME=allakro_demo`) **avant chaque passage**.
+3. Base de démonstration séparée + serveurs 8001 / 5180 + Edge 9333, puis `node outils_tests\e2e_complet.mjs` (**238 vérifications** au 8 nov. 2026, tous verts) — marche à suivre dans `outils_tests\README.md`. Recharger la base (`seed_allakro --reset` avec `DB_NAME=allakro_demo`) **avant chaque passage**.
 4. Captures (`captures_modif.mjs`, `captures_typo.mjs`) relues à 1 440 px et 390 px ; PDF d'impression du reçu (média « print ») = une page A4.
 5. Nettoyer : arrêter 8001, 5180, 9333 (après vérification des lignes de commande), supprimer `allakro_demo`.
 
@@ -222,7 +235,7 @@ Migrations appliquées : core 0001–0006, exploitation 0001–0005, finances **
 
 ### Feuille de route (`ALLAKRO_DOC.md` partie 5)
 
-1. **Droits par campement** pour les superviseurs (filtrer côté serveur, refuser hors périmètre) ; fixer le rôle exact du Super admin.
+1. *(Abandonné : compte unique depuis la refonte client)* **Droits par campement** pour les superviseurs (filtrer côté serveur, refuser hors périmètre) ; fixer le rôle exact du Super admin.
 2. **Mise en production** : HTTPS, `DEBUG=False`, nouvelle `SECRET_KEY`, sauvegardes automatiques de PostgreSQL, vrais comptes, versionner `requirements.txt` et figer les versions, nettoyer les restes (`db.sqlite3`, `apps/accounts/backends.py`, templates inutiles, `frontend/src/App.tsx`).
 3. Finances : paiements des dépenses ordinaires, fournisseurs (`tiers`). (Clôture mensuelle, notifications et ajustements de stock : faits le 12 oct. 2026.)
 4. Qualité : garder le test de bout en bout dans le projet (fait : `outils_tests\`), pagination côté serveur quand les volumes augmenteront, focus gardé dans les fenêtres modales.

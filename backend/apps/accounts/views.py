@@ -1,27 +1,24 @@
 import logging
-from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.contrib.auth.hashers import check_password, make_password
 from django.middleware.csrf import get_token
-from django.db.models import Count, Q
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers, status, viewsets
-from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .audit import BaseViewSet, client_ip, log_action
+from .audit import client_ip, log_action
 from . import jetons, notifications, reinitialisation
-from .limitation import LimitationDebitMixin, debloquer, delai_avant_tentative, enregistrer_tentative
+from .limitation import LimitationDebitMixin, delai_avant_tentative, enregistrer_tentative
 from .securite import evenement
-from .models import Journal, Notification, RoleUtilisateur, Utilisateur
-from .permissions import IsBigBoss
+from .models import Journal, Notification, Utilisateur
 from .serializers import (
     ChangementMotDePasseSerializer, JournalSerializer, LoginSerializer, MeSerializer, MotDePasseOublieSerializer,
-    ReinitialiserMotDePasseSerializer, RoleSerializer, UtilisateurSerializer,
+    ReinitialiserMotDePasseSerializer,
 )
 
 
@@ -103,17 +100,19 @@ class LoginView(LimitationDebitMixin, APIView):
                 status=status.HTTP_429_TOO_MANY_REQUESTS, headers={'Retry-After': str(attente)},
             )
 
-        user = Utilisateur.objects.select_related('role', 'personne__bloc').filter(username__iexact=username).first()
+        user = Utilisateur.objects.select_related('role', 'personne').filter(username__iexact=username).first()
         if not _verifier_mot_de_passe(password, user):
             enregistrer_tentative(username, adresse_ip, reussie=False)
             evenement(request, f'Échec de connexion pour {username[:60]}')
             if delai_avant_tentative(username, adresse_ip) and user is not None:
-                # Le blocage vient de s'enclencher : le Super admin est prévenu (une alerte par compte et par heure)
+                # Le blocage vient de s'enclencher : les comptes Superviseur sont prévenus (une alerte par compte et par heure)
                 notifications.notifier_big_boss('securite', f'Connexion bloquée : {user.username}',
-                                                'Trop d\'échecs de mot de passe. Le compte peut être débloqué depuis Utilisateurs.', '/utilisateurs',
+                                                'Trop d\'échecs de mot de passe : connexion suspendue 15 minutes. '
+                                                'Si ce n\'était pas vous, changez votre mot de passe.', '/parametres',
                                                 f'blocage:{user.pk}:{timezone.now():%Y%m%d%H}')
             return Response({'detail': 'Identifiant ou mot de passe incorrect.'}, status=status.HTTP_401_UNAUTHORIZED)
-        if not user.actif:
+        # Refonte client : un seul compte (Superviseur) ; les anciens comptes de responsable ne se connectent plus
+        if not user.actif or not user.is_big_boss:
             evenement(request, f'Connexion refusée : compte désactivé {username[:60]}')
             return Response({'detail': 'Ce compte est désactivé. Contactez l’administrateur.'}, status=status.HTTP_403_FORBIDDEN)
 
@@ -160,7 +159,7 @@ class RefreshView(LimitationDebitMixin, APIView):
         refresh = jetons.lire_refresh(request.COOKIES.get(settings.SIMPLE_JWT['AUTH_COOKIE_REFRESH']))
         if refresh is None:
             return refus
-        utilisateur = Utilisateur.objects.select_related('role', 'personne__bloc').filter(pk=refresh.get('user_id'), actif=True).first()
+        utilisateur = Utilisateur.objects.select_related('role', 'personne').filter(pk=refresh.get('user_id'), actif=True).first()
         if utilisateur is None:
             return Response({'detail': 'Compte introuvable ou désactivé.'}, status=status.HTTP_401_UNAUTHORIZED)
         if jetons.est_revoque(refresh):
@@ -279,51 +278,9 @@ class ChangementMotDePasseView(LimitationDebitMixin, APIView):
         return response
 
 
-class UtilisateurViewSet(BaseViewSet):
-    queryset = Utilisateur.objects.select_related('personne', 'role')
-    serializer_class = UtilisateurSerializer
-    permission_classes = [IsAuthenticated, IsBigBoss]
-    audit_label = 'Utilisateur'
-    ordre_defaut = ('-date_creation', '-id')
-    http_method_names = ['get', 'post', 'patch', 'head', 'options']
-
-    @action(detail=True, methods=['post'])
-    def debloquer(self, request, pk=None):
-        """Lève le blocage de connexion d'un compte (trop d'échecs de mot de passe)."""
-        compte = self.get_object()
-        effaces = debloquer(compte.username)
-        log_action(request, 'Modification', self.audit_label, compte, f"{compte.username} : blocage de connexion levé ({effaces} échec(s) effacé(s))")
-        return Response({'detail': 'Compte débloqué.', 'echecs_effaces': effaces})
-
-    @action(detail=True, methods=['get'])
-    def activite(self, request, pk=None):
-        """Suivi d'un utilisateur par le Super admin : connexions, actions enregistrées au journal et les plus récentes."""
-        compte = self.get_object()
-        actions = Journal.objects.filter(utilisateur=compte)
-        hors_connexion = actions.exclude(action__in=['Connexion', 'Déconnexion'])
-        depuis = timezone.now() - timedelta(days=7)
-        par_type = {ligne['action']: ligne['n'] for ligne in hors_connexion.values('action').annotate(n=Count('id'))}
-        return Response({
-            'id': compte.pk, 'nom': compte.nom_complet, 'email': compte.username, 'role': compte.role.code, 'actif': compte.actif,
-            'cree_le': compte.date_creation, 'derniere_connexion': compte.derniere_connexion,
-            'nb_connexions': actions.filter(action='Connexion').count(),
-            'nb_actions': hors_connexion.count(), 'nb_actions_7_jours': hors_connexion.filter(date_action__gte=depuis).count(),
-            'actions_par_type': par_type,
-            'dernieres_actions': [
-                {'timestamp': j.date_action, 'action': j.action, 'entite': j.table_concernee, 'details': j.details}
-                for j in hors_connexion.order_by('-date_action', '-id')[:30]],
-        })
-
-
-class RoleViewSet(viewsets.ReadOnlyModelViewSet):
-    queryset = RoleUtilisateur.objects.all()
-    serializer_class = RoleSerializer
-    permission_classes = [IsAuthenticated]
-
-
 class JournalViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = JournalSerializer
-    permission_classes = [IsAuthenticated, IsBigBoss]
+    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
         queryset = Journal.objects.select_related('utilisateur__personne').order_by('-date_action', '-id')

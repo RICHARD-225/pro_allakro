@@ -56,14 +56,15 @@ try {
   await page.waitForFunction(() => location.pathname === '/dashboard', { timeout: 20000 });
 
   // 1. Plusieurs responsables possibles : aucun présélectionné
-  await page.goto(`${BASE}/exploitation`, { waitUntil: 'networkidle0' });
+  await page.goto(`${BASE}/plantations`, { waitUntil: 'networkidle0' });
   await cliquer('Nouvelle plantation');
   await pause(300);
   const labelsPlantation = await page.evaluate(() => [...document.querySelectorAll('[role=dialog] label')].map((l) => l.textContent.replace(/\*/g, '').trim()));
   verifier(!labelsPlantation.some((l) => l.includes('Superficie')), 'Plantation : plus de champ superficie (calculée à partir des blocs)');
   await page.keyboard.press('Escape');
   await pause(400);
-  await page.evaluate(() => { [...document.querySelectorAll('[data-testid=plantation]')][0].querySelectorAll('button').forEach((b) => { if (b.textContent.includes('Campement')) b.click(); }); });
+  await page.goto(`${BASE}/campements`, { waitUntil: 'networkidle0' });
+  await cliquer('Nouveau campement');
   await pause(900);
   const labelsCamp = await page.evaluate(() => [...document.querySelectorAll('[role=dialog] label')].map((l) => l.textContent.replace(/\*/g, '').trim()));
   verifier(labelsCamp.includes('Localisation'), 'Campement : champ localisation présent');
@@ -75,7 +76,7 @@ try {
 
   // 2. Un seul responsable possible : choisi automatiquement
   modeSeul = true;
-  await page.evaluate(() => { [...document.querySelectorAll('[data-testid=plantation]')][0].querySelectorAll('button').forEach((b) => { if (b.textContent.includes('Campement')) b.click(); }); });
+  await cliquer('Nouveau campement');
   await pause(1500);
   const seul = await valeurListe('Responsable');
   verifier(/Admin/.test(seul || ''), 'Un seul responsable possible : choisi automatiquement', JSON.stringify(seul));

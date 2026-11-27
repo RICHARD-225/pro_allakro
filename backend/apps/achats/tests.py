@@ -10,7 +10,7 @@ class AchatsTests(ApiTestCase):
 
     def creer_achat(self, **valeurs):
         donnees = {'particulier_nom': 'Koné Awa', 'particulier_telephone': '07 55 44 33 22', 'designation': 'Régimes',
-                   'poids': 200, 'prix_unitaire': 300, 'date_achat': HIER, 'bloc_id': self.bloc2['id'], 'montant_verse': 20000}
+                   'poids': 200, 'prix_unitaire': 300, 'date_achat': HIER, 'campement_id': self.campement['id'], 'montant_verse': 20000}
         donnees.update(valeurs)
         return self.post('achats-particuliers/', donnees)
 
@@ -20,8 +20,9 @@ class AchatsTests(ApiTestCase):
                          ('ACH-0001', 60000.0, 'PARTIELLE', 40000.0, 'kg'))
         depense = Depense.objects.get(pk=achat['depense_id'])
         # Seule l'avance versée (20 000 sur 60 000) apparaît dans les dépenses
-        self.assertEqual((depense.categorie.code, depense.montant_total, depense.statut, depense.bloc_id),
-                         ('CAT-ACH', 20000, 'AVANCE', self.bloc2['id']))
+        # Rattachée au campement, jamais à un bloc (19 nov. 2026)
+        self.assertEqual((depense.categorie.code, depense.montant_total, depense.statut, depense.campement_id, depense.bloc_id),
+                         ('CAT-ACH', 20000, 'AVANCE', self.campement['id'], None))
         # Une dépense issue d'un achat ne se modifie pas directement
         self.patch(f'depenses/{depense.pk}/', {'designation': 'X'}, status=400)
         self.post(f"achats-particuliers/{achat['id']}/payer/", {'montant': 50000, 'type_paiement': 'ESPECES'}, status=400)
@@ -54,7 +55,7 @@ class AchatsTests(ApiTestCase):
     def test_unite_de_la_liste_et_modification(self):
         response = self.client.post('/api/v1/achats-particuliers/', {
             'particulier_nom': 'Yao', 'designation': 'Bois', 'poids': 1, 'prix_unitaire': 1, 'date_achat': HIER,
-            'bloc_id': self.bloc['id'], 'unite_poids': 'tonnes'}, format='json')
+            'campement_id': self.campement['id'], 'unite_poids': 'tonnes'}, format='json')
         self.assertEqual(response.status_code, 400)
         achat = self.creer_achat(unite_poids='litre')
         modifie = self.patch(f"achats-particuliers/{achat['id']}/", {'poids': 250})

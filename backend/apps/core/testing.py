@@ -12,7 +12,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import RoleUtilisateur, Utilisateur
-from apps.core.models import Fonction, Personne
+from apps.core.models import Personne
 from apps.exploitation.models import TypeTravail
 
 AUJOURDHUI = timezone.localdate()
@@ -37,13 +37,26 @@ def lire_classeur(contenu):
 class ApiTestCase(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.fonction = Fonction.objects.create(libelle='Ouvrier agricole')
-        boss = RoleUtilisateur.objects.create(code='big_boss', libelle='Super admin')
-        sup = RoleUtilisateur.objects.create(code='superviseur', libelle='Superviseur')
+        # Refonte client : un seul compte (le Superviseur) ; un responsable de campement est une personne sans compte
+        boss = RoleUtilisateur.objects.create(code='big_boss', libelle='Superviseur')
         p_admin = Personne.objects.create(nom='Admin', prenom='Test')
-        p_sup = Personne.objects.create(nom='Sup', prenom='Test')
         cls.admin = Utilisateur.objects.create(personne=p_admin, role=boss, username='admin@test.ci', password_hash=make_password('Motdepasse@1'))
-        cls.superviseur = Utilisateur.objects.create(personne=p_sup, role=sup, username='sup@test.ci', password_hash=make_password('Motdepasse@1'))
+        cls.responsable = Personne.objects.create(nom='Resp', prenom='Test')
+
+    @classmethod
+    def creer_second_compte(cls, username='client@test.ci'):
+        """Second compte Superviseur (la production peut en avoir deux : le gérant et le client)."""
+        personne = Personne.objects.create(nom='Client', prenom='Second')
+        return Utilisateur.objects.create(personne=personne, role=cls.admin.role, username=username,
+                                          password_hash=make_password('Motdepasse@1'))
+
+    @classmethod
+    def creer_ancien_compte(cls, username='ancien@test.ci', actif=True):
+        """Ancien compte de responsable de campement (avant la refonte) : il existe en base mais ne se connecte plus."""
+        role, _ = RoleUtilisateur.objects.get_or_create(code=RoleUtilisateur.ANCIEN_RESPONSABLE, defaults={'libelle': 'Ancien compte de responsable'})
+        personne = Personne.objects.create(nom='Ancien', prenom='Compte')
+        return Utilisateur.objects.create(personne=personne, role=role, username=username, actif=actif,
+                                          password_hash=make_password('Motdepasse@1'))
 
     def setUp(self):
         cache.clear()  # compteurs de limitation du débit remis à zéro entre les tests
@@ -78,25 +91,27 @@ class ApiTestCase(TestCase):
     def activite(libelle):
         return TypeTravail.objects.get(libelle=libelle).pk
 
-    # Petit référentiel : 1 plantation, 1 campement (responsable : le superviseur de test), 2 blocs, 4 personnes du campement
+    @staticmethod
+    def unite_activite(libelle, unite):
+        """Une activité = une seule unité (17 nov. 2026) : fixe l'unité d'une activité avant de la saisir dans celle-ci."""
+        TypeTravail.objects.filter(libelle=libelle).update(unite_par_defaut=unite)
+
+    # Petit référentiel : 1 plantation, 1 campement (responsable : une personne sans compte),
+    # 2 blocs : A1 (20 ha, 2 860 plants) et A2 (20 ha, 2 000 plants). Refonte client : plus de personnel ni d'équipes.
     def referentiel(self):
         self.plantation = self.post('plantations/', {'nom': 'Nord', 'superficie': 100})
-        # Le superviseur de test est le responsable du campement « Camp A » : c'est son périmètre
         self.campement = self.post('campements/', {'nom': 'Camp A', 'plantation_id': self.plantation['id'], 'superficie': 60,
-                                                   'responsable_id': self.superviseur.personne_id})
+                                                   'responsable_id': self.responsable.pk})
         self.bloc = self.post('blocs/', {'nom': 'A1', 'campement_id': self.campement['id'], 'superficie': 20, 'nombre_plantes': 2860})
         self.bloc2 = self.post('blocs/', {'nom': 'A2', 'campement_id': self.campement['id'], 'superficie': 20, 'nombre_plantes': 2000})
-        self.personnes = [
-            self.post('personnes/', {'nom': f'Nom{i}', 'prenom': 'P', 'telephone': f'07 00 00 00 0{i}',
-                                     'fonction_id': self.fonction.pk, 'campement_id': self.campement['id']})
-            for i in range(4)
-        ]
-        return [p['id'] for p in self.personnes]
 
-    def creer_travail(self, personnes, chef=None, activite='OUVERTURES', status=201, **valeurs):
+    def categorie_depense(self, libelle):
+        """Catégorie de dépense proposée d'office (Carburant, Salaires…) ou déjà créée, par son libellé."""
+        return next(c for c in self.get('categories-depenses/') if c['libelle'] == libelle)
+
+    def creer_travail(self, activite='OUVERTURES', status=201, **valeurs):
+        """Saisie d'activité sur un bloc (par défaut : A1, hier, 10 plants × 1 000 = 10 000 FCFA)."""
         donnees = {'type_travail_id': self.activite(activite), 'bloc_id': self.bloc['id'], 'date_travail': HIER,
-                   'date_fin': HIER, 'quantite': 10, 'prix_unitaire': 1000, 'personnes_ids': personnes}
-        if chef is not None:
-            donnees['chef_id'] = chef
+                   'unite': 'plantes', 'quantite': 10, 'prix_unitaire': 1000}
         donnees.update(valeurs)
         return self.post('travaux/', donnees, status=status)

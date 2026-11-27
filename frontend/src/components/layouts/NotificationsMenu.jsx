@@ -52,7 +52,7 @@ export default function NotificationsMenu() {
       <button
         type="button"
         onClick={() => { setOuvert((v) => !v); if (!ouvert) charger(); }}
-        className="relative rounded-lg p-2 text-white/90 transition-colors hover:bg-white/10"
+        className="relative rounded-lg p-2 text-ink-600 transition-colors hover:bg-ink-100 hover:text-ink-900"
         aria-label={donnees.non_lues ? `Notifications : ${donnees.non_lues} non lue(s)` : 'Notifications'}
         aria-expanded={ouvert}
         aria-haspopup="true"

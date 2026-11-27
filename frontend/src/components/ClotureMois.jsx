@@ -2,20 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { Lock, LockOpen, ShieldCheck } from 'lucide-react';
 import { Button, Card } from '@/components/ui';
 import { useSuppression } from '@/hooks/useSuppression';
-import { useAuth } from '@/contexts/AuthContext';
 import { cloturesService } from '@/services';
-import { ROLE } from '@/constants';
 import { formatDateTime, formatPeriode } from '@/utils/format';
 
 const moisCourant = () => new Date().toISOString().slice(0, 7);
 
 /**
- * Clôture du mois affiché dans le bilan : chiffres figés, plus aucune écriture sur les données du mois (Super admin : clôturer / rouvrir).
+ * Clôture du mois affiché dans le bilan : chiffres figés, plus aucune écriture sur les données du mois (clôturer / rouvrir).
  * `periode` : AAAA-MM du bilan affiché.
  */
 export default function ClotureMois({ periode, onChange }) {
-  const { user } = useAuth();
-  const estBoss = user?.role === ROLE.BIG_BOSS;
   const [clotures, setClotures] = useState([]);
   const charger = useCallback(() => cloturesService.getAll().then(setClotures).catch(() => {}), []);
   useEffect(() => { charger(); }, [charger]);
@@ -61,10 +57,10 @@ export default function ClotureMois({ periode, onChange }) {
           </p>
         </div>
       </div>
-      {estBoss && fermee && (
+      {fermee && (
         <Button variant="outline" size="sm" onClick={() => rouvrir(periode)}><LockOpen size={15} /> Rouvrir le mois</Button>
       )}
-      {estBoss && !fermee && termine && (
+      {!fermee && termine && (
         <Button size="sm" onClick={() => cloturerMois(periode)}><Lock size={15} /> Clôturer le mois</Button>
       )}
       {dialogueCloture}

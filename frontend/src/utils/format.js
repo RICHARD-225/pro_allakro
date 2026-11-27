@@ -1,25 +1,44 @@
-// Formatting utilities
+// Format unique des chiffres, le même que le serveur (`backend/apps/core/formats.py`) : séparateur de milliers (espace
+// fine insécable), virgule décimale ; montants arrondis au franc, nombres et prix unitaires à 2 décimales au plus.
+import { nomUnite, parUnite } from './unites';
 
+const NOMBRE = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+const MONTANT = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
+const ESPACE = ' '; // espace fine insécable, comme Intl fr-FR
+const valide = (value) => value != null && value !== '' && !isNaN(value);
+
+// 150 000 FCFA
 export function formatFCFA(value) {
-  if (value == null || isNaN(value)) return '0 FCFA';
-  return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(value) + ' FCFA';
+  return `${MONTANT.format(valide(value) ? Number(value) : 0)}${ESPACE}FCFA`;
 }
 
+// 1 000 ; 12,5
 export function formatNumber(value) {
-  if (value == null || isNaN(value)) return '0';
-  return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(value);
+  return NOMBRE.format(valide(value) ? Number(value) : 0);
 }
 
+// Prix unitaire : 12,5 FCFA / plant (2 décimales au plus, jamais arrondi au franc)
+export function formatPrix(value, unite) {
+  const texte = `${formatNumber(value)}${ESPACE}FCFA`;
+  return unite ? `${texte} / ${parUnite(unite)}` : texte;
+}
+
+// Quantité : 1 000 plants ; 12,5 ha
+export function formatQuantite(value, unite) {
+  return `${formatNumber(value)}${ESPACE}${nomUnite(unite)}`.trim();
+}
+
+// Date : 19/11/2026 (comme les reçus et les rapports imprimés)
 export function formatDate(dateStr) {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
-  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+  return isNaN(d) ? '—' : d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
 export function formatDateTime(dateStr) {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
-  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  return isNaN(d) ? '—' : `${formatDate(dateStr)} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
 export function formatPeriode(periode) {

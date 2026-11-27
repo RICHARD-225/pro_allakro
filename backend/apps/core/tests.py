@@ -1,7 +1,7 @@
-"""Exploitation (plantations, campements, blocs) et personnel (personnes, fonctions) : validations et unicité en base."""
+"""Exploitation (plantations, campements, blocs) et responsables de campement : validations et unicité en base."""
 from django.db import IntegrityError, transaction
 
-from apps.core.models import Fonction, Personne
+from apps.core.models import Personne
 from apps.core.testing import ApiTestCase
 
 
@@ -9,8 +9,8 @@ class ExploitationTests(ApiTestCase):
     def test_codes_automatiques(self):
         self.referentiel()
         self.assertEqual([self.bloc['code'], self.bloc2['code']], ['BLC-001', 'BLC-002'])
-        self.assertEqual(self.personnes[0]['matricule'], 'MAT-0003')  # 2 personnes déjà créées pour les comptes
-        self.assertEqual(self.get('blocs/prochain-code/')['code'], 'BLC-003')
+        personne = self.post('personnes/', {'prenom': 'Awa', 'nom': 'Koné'})
+        self.assertEqual(personne['matricule'], 'MAT-0003')  # 2 personnes déjà créées pour les comptes
 
     def test_superficie_calculee_a_partir_des_blocs(self):
         """Plantation et campement n'ont pas de superficie saisie : c'est la somme de leurs blocs (aucune contrainte entre niveaux)."""
@@ -67,9 +67,6 @@ class ExploitationTests(ApiTestCase):
     def test_modifier_et_supprimer_une_plantation(self):
         plantation = self.post('plantations/', {'nom': 'Sud', 'superficie': 10})
         self.assertEqual(self.patch(f"plantations/{plantation['id']}/", {'nom': 'Sud-Ouest'})['nom'], 'Sud-Ouest')
-        self.login(self.superviseur.username)
-        self.delete(f"plantations/{plantation['id']}/", status=403)
-        self.login(self.admin.username)
         self.delete(f"plantations/{plantation['id']}/")
         # Une plantation utilisée par un campement ne se supprime pas (message clair, pas d'erreur serveur)
         self.referentiel()
@@ -77,69 +74,39 @@ class ExploitationTests(ApiTestCase):
         self.assertIn('Suppression impossible', response.json()['detail'])
 
 
-class PersonnesTests(ApiTestCase):
+class ResponsablesTests(ApiTestCase):
+    """Refonte client : une personne est un responsable de campement (prénom, nom, téléphone), sans compte obligatoire."""
+
     def setUp(self):
         super().setUp()
-        self.ids = self.referentiel()
+        self.referentiel()
 
-    def test_campement_obligatoire_le_bloc_est_facultatif(self):
-        errors = self.post('personnes/', {'nom': 'Sans', 'prenom': 'Campement', 'fonction_id': self.fonction.pk}, status=400)
-        self.assertIn('campement_id', errors)
-        # Un ouvrier est enregistré au niveau du campement : il peut travailler sur tous ses blocs
-        personne = self.post('personnes/', {'nom': 'Ouvrier', 'prenom': 'Campement', 'fonction_id': self.fonction.pk,
-                                            'campement_id': self.campement['id']})
-        self.assertEqual((personne['bloc_code'], personne['campement_id']), (None, self.campement['id']))
-        # Un bloc donné (anciennes données) reste accepté : le campement est celui du bloc
-        personne = self.post('personnes/', {'nom': 'Avec', 'prenom': 'Bloc', 'fonction_id': self.fonction.pk,
-                                            'bloc_id': self.bloc2['id']})
-        self.assertEqual((personne['bloc_code'], personne['campement_id'], personne['plantation_nom']),
-                         ('BLC-002', self.campement['id'], 'Nord'))
-        self.assertEqual(self.patch(f"personnes/{personne['id']}/", {'bloc_id': self.bloc['id']})['bloc_code'], 'BLC-001')
+    def test_un_responsable_sans_compte_dirige_un_campement(self):
+        responsable = self.post('personnes/', {'prenom': 'Awa', 'nom': 'Koné', 'telephone': '07 55 44 33 22'})
+        self.assertEqual((responsable['nom_complet'], responsable['compte'], responsable['campements']), ('Awa Koné', None, []))
+        for champ in ('bloc_id', 'campement_id', 'fonction_libelle', 'date_embauche'):
+            self.assertNotIn(champ, responsable)
+        campement = self.post('campements/', {'nom': 'Camp B', 'plantation_id': self.plantation['id'],
+                                              'responsable_id': responsable['id']})
+        self.assertEqual(campement['responsable_nom'], 'Awa Koné')
+        proposes = {p['id']: p for p in self.get('campements/responsables/')}
+        self.assertEqual((proposes[responsable['id']]['campements'], proposes[responsable['id']]['role']), (['Camp B'], None))
+        self.assertIn(self.responsable.pk, proposes)
 
     def test_une_personne_n_existe_qu_une_fois(self):
-        # Même nom et prénom, quelles que soient les majuscules et les espaces
-        errors = self.post('personnes/', {'nom': ' NOM0 ', 'prenom': 'p', 'fonction_id': self.fonction.pk,
-                                          'bloc_id': self.bloc['id']}, status=400)
+        self.post('personnes/', {'prenom': 'Awa', 'nom': 'Koné', 'telephone': '07 00 00 00 01'})
+        errors = self.post('personnes/', {'nom': ' KONÉ ', 'prenom': 'awa'}, status=400)
         self.assertIn('existe déjà', errors['nom'][0])
-        # Même numéro écrit autrement
-        errors = self.post('personnes/', {'nom': 'Autre', 'prenom': 'Personne', 'telephone': '0700000000',
-                                          'fonction_id': self.fonction.pk, 'bloc_id': self.bloc['id']}, status=400)
+        errors = self.post('personnes/', {'nom': 'Autre', 'prenom': 'Personne', 'telephone': '0700000001'}, status=400)
         self.assertIn('telephone', errors)
-        # La base de données elle-même refuse les doublons (dernier rempart)
         with self.assertRaises(IntegrityError), transaction.atomic():
-            Personne.objects.create(nom='nom0', prenom='P', bloc_id=self.bloc['id'])
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            Personne.objects.create(nom='Autre', prenom='Personne', telephone='07-00-00-00-01', bloc_id=self.bloc['id'])
+            Personne.objects.create(nom='koné', prenom='AWA')
 
-    def test_fonction_saisie_librement_sans_doublon(self):
-        fonction = self.post('fonctions/', {'libelle': 'Chef de chantier'})
-        for variante in ('chef de chantier', 'CHEF DE CHANTIER', 'Chef  de   chantier'):
-            response = self.client.post('/api/v1/fonctions/', {'libelle': variante}, format='json')
-            self.assertEqual((response.status_code, response.json()['id']), (200, fonction['id']))
-        personne = self.post('personnes/', {'nom': 'Kouadio', 'prenom': 'Eric', 'fonction_libelle': 'CHEF  DE CHANTIER',
-                                            'bloc_id': self.bloc['id']})
-        self.assertEqual((personne['fonction_id'], personne['fonction_libelle']), (fonction['id'], 'Chef de chantier'))
-        nouvelle = self.post('personnes/', {'nom': 'Yapo', 'prenom': 'Luc', 'fonction_libelle': 'gardien de nuit',
-                                            'bloc_id': self.bloc['id']})
-        self.assertEqual(nouvelle['fonction_libelle'], 'Gardien de nuit')
-        self.assertEqual(Fonction.objects.filter(libelle__iexact='chef de chantier').count(), 1)
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            Fonction.objects.create(libelle='CHEF DE CHANTIER')
-
-    def test_activation_desactivation_et_historique(self):
-        personne_id = self.ids[1]
-        self.assertFalse(self.patch(f'personnes/{personne_id}/', {'actif': False})['actif'])
-        self.assertEqual([p['id'] for p in self.get('personnes/?actif=false') if p['id'] == personne_id], [personne_id])
-        self.assertTrue(self.patch(f'personnes/{personne_id}/', {'actif': True})['actif'])
-        historique = self.get(f'personnes/{personne_id}/historique/')
-        self.assertEqual(set(historique), {'travaux', 'remunerations', 'paiements', 'total_recu'})
-
-    def test_modifier_et_supprimer_une_personne(self):
-        personne = self.post('personnes/', {'nom': 'Temp', 'prenom': 'Orary', 'fonction_id': self.fonction.pk,
-                                            'bloc_id': self.bloc['id']})
-        self.assertEqual(self.patch(f"personnes/{personne['id']}/", {'telephone': '05 11 22 33 44'})['telephone'], '05 11 22 33 44')
-        self.delete(f"personnes/{personne['id']}/")
-        # Une personne qui a travaillé ne se supprime pas : on la désactive
-        self.creer_travail([self.ids[0]])
-        response = self.delete(f'personnes/{self.ids[0]}/', status=400)
-        self.assertIn('Désactivez-le', response.json()['detail'])
+    def test_un_responsable_ne_se_desactive_pas_tant_qu_il_gere_un_campement(self):
+        responsable = self.post('personnes/', {'prenom': 'Awa', 'nom': 'Koné'})
+        self.patch(f"campements/{self.campement['id']}/", {'responsable_id': responsable['id']})
+        self.assertIn('actif', self.patch(f"personnes/{responsable['id']}/", {'actif': False}, status=400))
+        self.patch(f"campements/{self.campement['id']}/", {'responsable_id': self.responsable.pk})
+        self.assertFalse(self.patch(f"personnes/{responsable['id']}/", {'actif': False})['actif'])
+        # Une personne désactivée ne peut pas devenir responsable
+        self.assertIn('responsable_id', self.patch(f"campements/{self.campement['id']}/", {'responsable_id': responsable['id']}, status=400))

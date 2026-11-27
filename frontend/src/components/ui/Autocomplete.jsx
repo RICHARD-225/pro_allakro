@@ -9,10 +9,11 @@ export const normaliser = (s) => String(s ?? '').normalize('NFD').replace(/[̀-�
 /**
  * Saisie libre avec propositions : les valeurs existantes qui correspondent sont proposées pendant la frappe ;
  * une valeur absente de la liste est acceptée (le serveur la créera, sans doublon d'écriture).
+ * toujours : choix proposés en fin de liste quelle que soit la frappe (ex. « Autre »).
  */
 export default function Autocomplete({
   label, value = '', onChange, suggestions = [], required = false, error: erreurRecue, hint, placeholder,
-  libelleNouveau = 'Nouvelle valeur', className = '',
+  libelleNouveau = 'Nouvelle valeur', className = '', toujours = [],
 }) {
   const [ouvert, setOuvert] = useState(false);
   const [actif, setActif] = useState(0);
@@ -22,10 +23,11 @@ export default function Autocomplete({
   const saisie = normaliser(value);
 
   const proposees = useMemo(
-    () => suggestions.filter((s) => !saisie || normaliser(s).includes(saisie)).slice(0, 8),
-    [suggestions, saisie],
+    () => [...suggestions.filter((s) => !saisie || normaliser(s).includes(saisie)).slice(0, 30),
+      ...toujours.filter((s) => !suggestions.includes(s))],
+    [suggestions, saisie, toujours],
   );
-  const existante = suggestions.find((s) => normaliser(s) === saisie);
+  const existante = [...suggestions, ...toujours].find((s) => normaliser(s) === saisie);
 
   useEffect(() => {
     const fermer = (e) => { if (racine.current && !racine.current.contains(e.target)) setOuvert(false); };

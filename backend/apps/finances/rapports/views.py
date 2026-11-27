@@ -4,7 +4,6 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts.audit import log_action
-from apps.accounts.permissions import forcer_perimetre
 
 from .classeur import XLSX, generer_classeur
 from .perimetre import Perimetre
@@ -18,8 +17,7 @@ class RapportView(APIView):
     throttle_scope = 'rapport'
 
     def get(self, request):
-        campement_id, bloc_id = forcer_perimetre(request, request.query_params.get('campement_id'), request.query_params.get('bloc_id'))
-        perimetre = Perimetre(request.query_params.get('periode'), campement_id, bloc_id)
+        perimetre = Perimetre.depuis_parametres(request.query_params)
         response = HttpResponse(generer_classeur(perimetre, request.user), content_type=XLSX)
         response['Content-Disposition'] = f'attachment; filename="{perimetre.nom_fichier}"'
         log_action(request, 'Consultation', 'Rapport', None,

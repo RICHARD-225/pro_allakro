@@ -1,15 +1,14 @@
-// Ouvre toutes les pages principales avec un compte donné et signale toute réponse d'erreur de l'API (4xx/5xx) ou erreur JavaScript.
-// Un superviseur ne doit déclencher AUCUN refus (403) en consultant les pages qui lui sont ouvertes.
+// Ouvre toutes les pages principales avec le compte Superviseur (compte unique) et signale toute réponse d'erreur de l'API
+// (4xx/5xx) ou erreur JavaScript.
 // Usage : node balayage_pages.mjs   (serveurs de test lancés, base de démonstration chargée)
 import puppeteer from 'puppeteer-core';
 
 const BASE = 'http://localhost:5180';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-const PAGES = ['dashboard', 'plantations', 'campements', 'blocs', 'personnes', 'travaux', 'types-travaux', 'salaires', 'salaires?onglet=paiements',
-  'depenses', 'categories', 'stock', 'particuliers', 'bilan', 'rapports', 'utilisateurs', 'journal', 'parametres'];
+const PAGES = ['dashboard', 'plantations', 'campements', 'blocs', 'exploitation', 'travaux', 'types-travaux',
+  'depenses', 'categories', 'stock', 'particuliers', 'bilan', 'rapports', 'journal', 'parametres'];
 const COMPTES = [
-  { nom: 'Super admin', email: 'admin@allakro.com', mdp: 'Allakro@2025' },
-  { nom: 'Superviseur', email: 'k.jean@allakro.com', mdp: 'Superviseur@2025' },
+  { nom: 'Superviseur', email: 'admin@allakro.com', mdp: 'Allakro@2025' },
 ];
 
 const navigateur = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });

@@ -3,7 +3,7 @@ import { createContext, useContext, useState, useCallback, useMemo } from 'react
 const FilterContext = createContext(null);
 
 const DEFAULT_FILTERS = {
-  periode: '', // vide = période la plus récente disposant de données (choisie par le serveur)
+  periode: '', // vide = mois en cours (choisi par le serveur)
   plantationId: 'all',
   campementId: 'all',
   blocId: 'all',

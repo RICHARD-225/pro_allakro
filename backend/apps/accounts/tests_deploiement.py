@@ -46,7 +46,7 @@ class PremierDemarrageTests(TestCase):
 
     def test_cree_les_roles_et_les_deux_comptes_qui_peuvent_se_connecter(self):
         sortie = self.lancer()
-        self.assertEqual(set(RoleUtilisateur.objects.values_list('code', flat=True)), {'big_boss', 'superviseur'})
+        self.assertEqual(set(RoleUtilisateur.objects.values_list('code', flat=True)), {'big_boss'})  # compte unique
         self.assertEqual(Utilisateur.objects.count(), 2)
         self.assertNotIn('Pass2026', sortie)  # les mots de passe ne sont jamais affichés
         client = APIClient()
@@ -64,12 +64,28 @@ class PremierDemarrageTests(TestCase):
         self.assertEqual(Utilisateur.objects.count(), 2)
         compte.refresh_from_db()
         self.assertEqual(compte.password_hash, ancien)
-        self.assertEqual(RoleUtilisateur.objects.count(), 2)
+        self.assertEqual(RoleUtilisateur.objects.count(), 1)
+
+    def test_reinitialiser_un_mot_de_passe_oublie_sans_terminal(self):
+        self.lancer()
+        client = APIClient()
+        nouveau = {**ENV, 'BIG_BOSS_1_MOT_DE_PASSE': 'Retrouve@Pass2026', 'BIG_BOSS_1_REINITIALISER': 'oui'}
+        sortie = self.lancer(nouveau)
+        self.assertIn('BIG_BOSS_1_REINITIALISER', sortie)
+        self.assertNotIn('Retrouve@Pass2026', sortie)
+        connexion = lambda mdp: client.post('/api/v1/auth/login/', {'username': 'moi@exemple.ci', 'password': mdp}, format='json')  # noqa: E731
+        self.assertEqual(connexion('Premier@Pass2026').status_code, 401)
+        self.assertEqual(connexion('Retrouve@Pass2026').status_code, 200)
+        # Sans la variable, plus rien ne change ; un mot de passe faible est refusé
+        self.lancer({**ENV, 'BIG_BOSS_1_MOT_DE_PASSE': 'Autre@Pass2026xyz'})
+        self.assertEqual(connexion('Retrouve@Pass2026').status_code, 200)
+        with self.assertRaises(CommandError):
+            self.lancer({**nouveau, 'BIG_BOSS_1_MOT_DE_PASSE': 'faible'})
 
     def test_le_libelle_du_role_est_mis_a_jour_sur_une_base_existante(self):
         RoleUtilisateur.objects.create(code='big_boss', libelle='Big Boss', description='ancien')
         self.lancer()
-        self.assertEqual(RoleUtilisateur.objects.get(code='big_boss').libelle, 'Super admin')
+        self.assertEqual(RoleUtilisateur.objects.get(code='big_boss').libelle, 'Superviseur')
 
     def test_mot_de_passe_trop_faible_ou_absent_refuse(self):
         vide = {k: '' for k in ENV}
@@ -81,5 +97,5 @@ class PremierDemarrageTests(TestCase):
 
     def test_sans_variables_les_roles_sont_crees_et_un_avertissement_est_donne(self):
         sortie = self.lancer({k: '' for k in ENV})
-        self.assertEqual(RoleUtilisateur.objects.count(), 2)
+        self.assertEqual(RoleUtilisateur.objects.count(), 1)
         self.assertIn('personne ne pourra se connecter', sortie)

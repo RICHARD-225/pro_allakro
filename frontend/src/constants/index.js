@@ -27,25 +27,19 @@ export const STATUS_STYLES = {
   in_progress: 'bg-olive-100 text-olive-700',
   planned: 'bg-sage-100 text-sage-700',
   
-  PLANIFIE: 'bg-sage-100 text-sage-700',
-  EN_COURS: 'bg-olive-100 text-olive-700',
-  TERMINE: 'bg-forest-100 text-forest-700',
+  VALIDE: 'bg-forest-100 text-forest-700',
   ANNULE: 'bg-ink-100 text-ink-500',
   ANNULEE: 'bg-ink-100 text-ink-500',
   NON_PAYEE: 'bg-earth-100 text-earth-700',
+  A_PAYER: 'bg-earth-100 text-earth-700',
   PARTIELLE: 'bg-olive-100 text-olive-700',
   PAYEE: 'bg-leaf-100 text-leaf-700',
   AVANCE: 'bg-olive-100 text-olive-700',
 };
 
-export const ROLE = {
-  BIG_BOSS: 'big_boss',
-  SUPERVISOR: 'superviseur',
-};
-
+// Refonte client : un seul compte, le Superviseur (code interne big_boss)
 export const ROLE_LABELS = {
-  big_boss: 'Super admin',
-  superviseur: 'Superviseur',
+  big_boss: 'Superviseur',
 };
 
 // Chart color palette (cohesive nature tones)
@@ -63,30 +57,30 @@ export const CHART_COLORS = [
 // Catégorie de dépense alimentée automatiquement par les achats aux particuliers (créée par le serveur)
 export const CATEGORIE_ACHAT_PARTICULIERS = 'Achat de produits particuliers';
 
-// Statuts des travaux (alignés backend)
+// Statuts d'une saisie d'activité (alignés backend) : un travail déjà fait est valide, ou annulé sur décision
 export const STATUT_TRAVAIL = {
-  PLANIFIE: 'PLANIFIE',
-  EN_COURS: 'EN_COURS',
-  TERMINE: 'TERMINE',
+  VALIDE: 'VALIDE',
   ANNULE: 'ANNULE',
 };
 export const STATUT_TRAVAIL_LABELS = {
-  PLANIFIE: 'À venir',
-  EN_COURS: 'En cours',
-  TERMINE: 'Terminé',
+  VALIDE: 'Valide',
   ANNULE: 'Annulé',
 };
 
-// Statuts des dépenses (alignés backend) : une dépense est « Payée », ou « Avance » tant que la rémunération
-// (ou l'achat) qu'elle règle n'est pas soldé(e). Une dépense saisie à la main est toujours « Payée ».
+// Statuts des dépenses (alignés backend) : une dépense saisie ou un travail (payé à la saisie) est « Payée » ; un achat
+// réglé en plusieurs fois est « Payée en partie » jusqu'au solde ; « À payer » ne reste que pour d'anciennes saisies.
 export const STATUT_DEPENSE = {
+  A_PAYER: 'A_PAYER',
   AVANCE: 'AVANCE',
   PAYEE: 'PAYEE',
 };
 export const STATUT_DEPENSE_LABELS = {
-  AVANCE: 'Avance',
+  A_PAYER: 'À payer',
+  AVANCE: 'Payée en partie',
   PAYEE: 'Payée',
 };
+// Rubriques du rapport du mois (feuille du client)
+export const RUBRIQUES = [{ value: 'PLANTATION', label: 'Dépenses plantation' }, { value: 'PREVISIONS', label: 'Prévisions' }];
 
 // Règlement d'un achat aux particuliers (distinct du statut de sa dépense)
 export const STATUT_ACHAT_LABELS = {
@@ -104,12 +98,6 @@ export const STATUT_SALAIRE_LABELS = {
 };
 
 // Rôles dans l'équipe d'un travail
-export const ROLE_TRAVAIL_LABELS = {
-  CHEF: "Chef d'équipe",
-  MEMBRE: 'Membre',
-  RESPONSABLE: 'Responsable',
-};
-
 // Types de paiement (alignés backend)
 export const TYPE_PAIEMENT = {
   ESPECES: 'ESPECES',

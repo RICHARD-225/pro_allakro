@@ -1,26 +1,30 @@
 import { Badge } from '@/components/ui';
-import { formatDate, formatFCFA, formatPeriode } from '@/utils/format';
+import { formatDate, formatFCFA, formatPeriode, formatPrix, formatQuantite } from '@/utils/format';
 import { STATUT_DEPENSE_LABELS } from '@/constants';
 
-// Page d'origine d'une dépense issue d'un paiement de salaire ou d'un achat : c'est là qu'elle se modifie
-export const pageSource = (row) => (row.origine?.type === 'SALAIRE' ? '/salaires?onglet=paiements' : '/particuliers');
+const formatNombreUnite = (row) => `${formatQuantite(row.quantite, row.unite)} × ${formatPrix(row.prix_unitaire, row.unite)}`;
 
-// Libellé court : pour un salaire, l'activité et le bénéficiaire plutôt que la longue désignation générée ;
-// le numéro du paiement ou de l'achat à la source reste lisible en dessous
+// Page d'origine d'une dépense automatique : saisie d'activité (Travaux), achat, ancien paiement de campement
+export const pageSource = (row) => ({ TRAVAIL: '/travaux', CAMPEMENT: '/bilan' }[row.origine?.type] || '/particuliers');
+
+// Libellé court : pour un paiement de campement, sa nature et le responsable payé plutôt que la longue désignation
+// générée
 function Designation({ row }) {
   const o = row.origine;
-  if (o?.type === 'SALAIRE') {
+  if (o?.type === 'CAMPEMENT') {
     return (
       <span className="block max-w-[18rem] whitespace-normal">
-        <span className="font-medium text-ink-800">{o.est_avance ? 'Avance' : 'Salaire'}{o.activite ? ` — ${o.activite}` : ''}</span>
-        <span className="block text-xs text-ink-500">{o.beneficiaire_nom}{o.beneficiaire_nom && ' · '}<span className="tabular-nums">{o.reference}</span></span>
+        <span className="font-medium text-ink-800">Paiement du campement</span>
+        {o.beneficiaire_nom && <span className="block text-xs text-ink-500">{o.beneficiaire_nom}</span>}
       </span>
     );
   }
   return (
     <span className="block max-w-[18rem] whitespace-normal">
       <span className="font-medium text-ink-800">{row.designation}</span>
-      {o?.type === 'ACHAT' && <span className="block text-xs text-ink-500">Achat <span className="tabular-nums">{o.reference}</span></span>}
+      {o?.type === 'ACHAT' && <span className="block text-xs text-ink-500">Achat à un particulier</span>}
+      {o?.type === 'TRAVAIL' && <span className="block text-xs text-ink-500">Saisie d&apos;activité · {formatNombreUnite(row)}</span>}
+      {!o && row.rubrique === 'PREVISIONS' && <span className="block text-xs font-medium text-olive-700">Prévision</span>}
     </span>
   );
 }
@@ -34,11 +38,8 @@ export const colonnesDepenses = [
       <span className="block text-xs text-ink-500">{formatPeriode(row.periode)}</span>
     </span>
   ) },
-  { key: 'bloc_code', header: 'Bloc', mobile: false, render: (row) => (
-    <span>
-      <span className="text-xs tabular-nums">{row.bloc_code || '—'}</span>
-      <span className="block text-xs text-ink-500">{row.campement_nom}</span>
-    </span>
+  { key: 'campement_nom', header: 'Campement', mobile: false, render: (row) => (
+    <span className={row.campement_id ? 'text-ink-700' : 'text-ink-500 italic'}>{row.campement_nom}</span>
   ) },
   { key: 'date', header: 'Date', sortable: true, mobile: false, render: (row) => <span className="tabular-nums">{formatDate(row.date)}</span> },
   { key: 'montant_total', header: 'Montant', sortable: true, render: (row) => <span className="tabular-nums font-medium">{formatFCFA(row.montant_total)}</span> },

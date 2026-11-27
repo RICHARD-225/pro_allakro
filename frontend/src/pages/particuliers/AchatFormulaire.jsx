@@ -1,8 +1,5 @@
-import AutoCodeInput from '@/components/AutoCodeInput';
-import BlocPicker from '@/components/BlocPicker';
 import { Button, Input, Modal, Select } from '@/components/ui';
-import { achatsParticuliersService } from '@/services';
-import { formatFCFA, formatNumber } from '@/utils/format';
+import { formatFCFA, formatPrix, formatQuantite } from '@/utils/format';
 import { today } from '@/utils/errors';
 import { CATEGORIE_ACHAT_PARTICULIERS, TYPE_PAIEMENT_LABELS } from '@/constants';
 
@@ -10,16 +7,16 @@ import { CATEGORIE_ACHAT_PARTICULIERS, TYPE_PAIEMENT_LABELS } from '@/constants'
 export const UNITE_ACHAT = 'kg';
 export const TYPES_PAIEMENT = Object.entries(TYPE_PAIEMENT_LABELS).map(([value, label]) => ({ value, label }));
 
-/** Fenêtre « Nouvel achat » / « Modifier l'achat » : vendeur, produit, quantité, prix, bloc, date et premier versement. */
+/** Fenêtre « Nouvel achat » / « Modifier l'achat » : vendeur, produit, quantité, prix, campement, date et premier versement. */
 export default function AchatFormulaire({
   edition, enModification, form, setForm, formErrors, saving, onClose, onSubmit,
-  particuliers, unites, campements, blocs, montant, nouveauVendeur, choisirVendeur,
+  particuliers, unites, campements, montant, nouveauVendeur, choisirVendeur,
 }) {
   return (
     <Modal
       open={!!edition}
       onClose={() => onClose()}
-      title={enModification ? `Modifier l'achat ${edition.reference}` : "Nouvel achat auprès d'un particulier"}
+      title={enModification ? "Modifier l'achat" : "Nouvel achat auprès d'un particulier"}
       size="lg"
       footer={
         <>
@@ -29,10 +26,7 @@ export default function AchatFormulaire({
       }
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {enModification
-            ? <Input label="Référence" value={edition.reference} disabled readOnly />
-            : <AutoCodeInput service={achatsParticuliersService} label="Référence" />}
+        <div className="grid grid-cols-1 gap-3">
           <Select
             label="Nom du vendeur"
             required
@@ -49,8 +43,6 @@ export default function AchatFormulaire({
               if (e.target.value) choisirVendeur(e.target.value); else nouveauVendeur('');
             }}
             error={formErrors.particulier_nom || formErrors.particulier_id}
-            hint={form.particulier_nom ? 'Nouveau vendeur : il sera ajouté à la liste.' : undefined}
-            className="sm:col-span-2"
           />
         </div>
 
@@ -110,19 +102,20 @@ export default function AchatFormulaire({
           <span className="text-sm text-forest-800">
             Montant total
             <span className="block text-xs tabular-nums text-forest-600">
-              {formatNumber(Number(form.poids) || 0)} {form.unite_poids} × {formatFCFA(Number(form.prix_unitaire) || 0)}
+              {formatQuantite(Number(form.poids) || 0, form.unite_poids)} × {formatPrix(Number(form.prix_unitaire) || 0, form.unite_poids)}
             </span>
           </span>
           <span className="text-lg font-semibold text-forest-800 tabular-nums">{formatFCFA(montant)}</span>
         </div>
 
-        <BlocPicker
-          campements={campements}
-          blocs={blocs}
-          value={form}
-          onChange={(v) => setForm({ ...form, ...v })}
+        <Select
+          label="Campement"
           required
-          errors={formErrors}
+          value={form.campement_id || ''}
+          options={campements.filter((c) => c.actif !== false || c.id === form.campement_id).map((c) => ({ value: c.id, label: c.nom }))}
+          placeholder="Choisir un campement"
+          onChange={(e) => setForm({ ...form, campement_id: e.target.value })}
+          error={formErrors.campement_id}
         />
 
         <div className={`grid grid-cols-1 gap-3 ${enModification ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
@@ -149,7 +142,6 @@ export default function AchatFormulaire({
                 value={form.montant_verse}
                 onChange={(e) => setForm({ ...form, montant_verse: e.target.value })}
                 error={formErrors.montant_verse}
-                hint="Vide = payé comptant ; 0 = rien versé"
               />
               <Select
                 label="Mode de paiement"

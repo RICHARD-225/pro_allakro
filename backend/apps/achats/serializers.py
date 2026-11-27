@@ -5,8 +5,9 @@ from django.db.models import Sum
 from django.utils import timezone
 from rest_framework import serializers
 
+from apps.core import formats
 from apps.core import validators as v
-from apps.core.models import Bloc
+from apps.core.models import Campement
 from apps.core.unites import UNITES
 from apps.finances.calculs import statut_paiement
 from apps.finances.models import CategorieDepense, Depense
@@ -39,7 +40,6 @@ def synchroniser_depense(achat):
     vendeur = achat.particulier
     valeurs = {
         'categorie': CategorieDepense.achat_particuliers(),
-        'bloc': achat.bloc,
         'campement_id': achat.campement_id,
         'date_depense': achat.date_achat,
         'designation': f"{achat.designation} — {vendeur} ({achat.reference})"[:255],
@@ -85,9 +85,8 @@ class AchatParticulierSerializer(serializers.ModelSerializer):
     particulier_id = v.RelatedField(source='particulier', queryset=Particulier.objects.all(), required=False, allow_null=True)
     particulier_nom = serializers.CharField(write_only=True, required=False, allow_blank=True)
     particulier_telephone = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    bloc_id = v.RelatedField(source='bloc', queryset=Bloc.objects.select_related('campement'))
-    bloc_code = serializers.CharField(source='bloc.code', read_only=True, default=None)
-    campement_id = serializers.IntegerField(read_only=True)
+    # Un achat se fait au niveau du campement (19 nov. 2026)
+    campement_id = v.RelatedField(source='campement', queryset=Campement.objects.all())
     campement_nom = serializers.CharField(source='campement.nom', read_only=True)
     date_achat = serializers.DateField(default=timezone.localdate)
     unite_poids = serializers.ChoiceField(choices=UNITES, default='kg')
@@ -98,7 +97,7 @@ class AchatParticulierSerializer(serializers.ModelSerializer):
     class Meta:
         model = AchatParticulier
         fields = ['id', 'reference', 'particulier_id', 'particulier_nom', 'particulier_telephone', 'designation',
-                  'poids', 'unite_poids', 'prix_unitaire', 'montant_total', 'date_achat', 'bloc_id', 'bloc_code',
+                  'poids', 'unite_poids', 'prix_unitaire', 'montant_total', 'date_achat',
                   'campement_id', 'campement_nom', 'montant_verse', 'type_paiement', 'observation']
         read_only_fields = ['reference', 'montant_total']
 
@@ -137,19 +136,19 @@ class AchatParticulierSerializer(serializers.ModelSerializer):
         get = lambda key: attrs.get(key, getattr(self.instance, key, None))  # noqa: E731
         if self.instance is None and not attrs.get('particulier') and not (attrs.get('particulier_nom') or '').strip():
             raise serializers.ValidationError({'particulier_nom': 'Le nom du vendeur est obligatoire.'})
-        bloc = attrs.get('bloc')
-        if bloc is not None and (self.instance is None or self.instance.bloc_id != bloc.pk) and not bloc.actif:
-            raise serializers.ValidationError({'bloc_id': 'Ce bloc est désactivé.'})
+        campement = attrs.get('campement')
+        if campement is not None and (self.instance is None or self.instance.campement_id != campement.pk) and not campement.actif:
+            raise serializers.ValidationError({'campement_id': 'Ce campement est désactivé.'})
 
         montant = (Decimal(get('poids') or 0) * Decimal(get('prix_unitaire') or 0)).quantize(Decimal('0.01'))
         verse = attrs.get('montant_verse')
         if verse is not None and verse > montant:
-            raise serializers.ValidationError({'montant_verse': f"Ne peut pas dépasser le montant de l'achat ({montant} FCFA)."})
+            raise serializers.ValidationError({'montant_verse': f"Ne peut pas dépasser le montant de l'achat ({formats.fcfa(montant)})."})
         if self.instance is not None:
             deja_paye = montant_paye(self.instance)
             if montant < deja_paye:
                 raise serializers.ValidationError({'poids': (
-                    f"Le nouveau montant ({montant} FCFA) serait inférieur à ce qui a déjà été payé ({deja_paye} FCFA).")})
+                    f"Le nouveau montant ({formats.fcfa(montant)}) serait inférieur à ce qui a déjà été payé ({formats.fcfa(deja_paye)}).")})
         return attrs
 
     def _vendeur(self, validated_data):
@@ -210,7 +209,7 @@ class PaiementAchatSerializer(serializers.ModelSerializer):
         achat = AchatParticulier.objects.select_for_update().get(pk=self.context['achat'].pk)
         reste = achat.montant_total - montant_paye(achat)
         if validated_data['montant'] > reste:
-            raise serializers.ValidationError({'montant': [f"Dépasse le reste à payer au vendeur ({reste} FCFA)."]})
+            raise serializers.ValidationError({'montant': [f"Dépasse le reste à payer au vendeur ({formats.fcfa(reste)})."]})
         if validated_data['date_paiement'] < achat.date_achat:
             raise serializers.ValidationError({'date': ["Le paiement ne peut pas précéder la date de l'achat."]})
         from apps.finances.clotures import verifier_ouverte

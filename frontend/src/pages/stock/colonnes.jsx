@@ -5,18 +5,24 @@ import { formatDate, formatFCFA, formatNumber } from '@/utils/format';
 // Entrée : +, sortie : −, ajustement d'inventaire : le signe de l'écart (la quantité d'un ajustement est signée)
 const sensDe = (m) => (m.type_mouvement === 'SORTIE' || Number(m.quantite) < 0 ? -1 : 1);
 
-// Colonnes du tableau des produits
+// Colonnes du tableau des produits (stock du campement filtré, ou de tous avec le détail par campement)
 export const colonnesProduits = [
   { key: 'nom', header: 'Produit', sortable: true, render: (row) => (
     <span>
       <span className="font-medium text-ink-800">{row.nom}</span>
-      <span className="block text-xs font-normal text-ink-500"><span className="tabular-nums text-forest-700">{row.code}</span> · {row.categorie || '—'}</span>
+      <span className="block text-xs font-normal text-ink-500">{row.categorie || '—'}</span>
     </span>
   ) },
   { key: 'stock_calcule', header: 'Stock', sortable: true, render: (row) => (
     <span className="tabular-nums">
       <span className={`font-medium ${row.status === 'low' ? 'text-earth-600' : 'text-ink-800'}`}>{formatNumber(row.stock_calcule)} {row.unite}</span>
       <span className="block text-2xs text-ink-500">seuil {formatNumber(row.stock_minimum)} {row.unite}</span>
+      {/* Tous les campements : le stock de chacun (le stock se tient par campement) */}
+      {row.parCampement && row.stocks?.length > 0 && (
+        <span className="block max-w-[16rem] whitespace-normal text-2xs text-ink-500">
+          {row.stocks.map((s) => `${s.campement_nom} : ${formatNumber(s.stock)}`).join(' · ')}
+        </span>
+      )}
     </span>
   ) },
   { key: 'status', header: 'État', render: (row) => (row.actif
@@ -42,10 +48,5 @@ export const colonnesMouvements = [
     </span>
   ) },
   { key: 'date', header: 'Date', sortable: true, render: (row) => <span className="tabular-nums">{formatDate(row.date)}</span> },
-  { key: 'bloc_code', header: 'Bloc', mobile: false, render: (row) => (
-    <span>
-      <span className="text-xs font-medium tabular-nums">{row.bloc_code || '—'}</span>
-      <span className="block text-xs text-ink-500">{row.campement_nom}</span>
-    </span>
-  ) },
+  { key: 'campement_nom', header: 'Campement', mobile: false, render: (row) => <span className="text-ink-700">{row.campement_nom || '—'}</span> },
 ];

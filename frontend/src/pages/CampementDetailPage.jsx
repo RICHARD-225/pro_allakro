@@ -1,22 +1,27 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, TreePine, Leaf, Users, Info as InfoIcon, MapPin, Plus, Pencil, UserCircle } from 'lucide-react';
+import {
+  ArrowLeft, TreePine, Leaf, Info as InfoIcon, Plus, Pencil, Wallet, HardHat, Receipt, Hourglass,
+  CheckCircle2, ClipboardPen, History, Ruler,
+} from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
 import BlocModal from '@/components/exploitation/BlocModal';
 import CampementModal from '@/components/exploitation/CampementModal';
-import { Card, Badge, Button, KpiGrid, ErrorState, Skeleton } from '@/components/ui';
-import { useAuth } from '@/contexts/AuthContext';
-import { campementsService, blocsService, personnesService, plantationsService } from '@/services';
-import { formatNumber, formatDate } from '@/utils/format';
-import { ROLE } from '@/constants';
+import CompteCampement from '@/components/bilan/CompteCampement';
+import { colonnesTravaux } from '@/pages/travaux/colonnes';
+import { Card, Badge, Button, DataTable, KpiGrid, ErrorState, Select, Skeleton } from '@/components/ui';
+import { apercuCampementsService, blocsService, plantationsService, travauxService } from '@/services';
+import { formatNumber, formatDate, formatFCFA, formatPeriode } from '@/utils/format';
 
 const TABS = [
+  { key: 'travaux', label: 'Travaux et résumé', icon: HardHat },
   { key: 'blocs', label: 'Blocs', icon: Leaf },
-  { key: 'personnes', label: 'Personnes', icon: Users },
+  { key: 'compte', label: 'Paiements', icon: Wallet },
   { key: 'info', label: 'Informations', icon: InfoIcon },
 ];
 const TH = 'px-4 py-2.5 text-left text-xs font-medium text-ink-500';
 const TD = 'px-4 py-3 text-sm text-ink-700';
+const TOUTES = 'toutes';
 
 function Info({ label, children }) {
   return (
@@ -27,51 +32,120 @@ function Info({ label, children }) {
   );
 }
 
-/** Fiche d'un campement : son responsable, ses blocs et les personnes enregistrées à ce niveau. */
+const bornes = (periode) => {
+  const [a, m] = periode.split('-').map(Number);
+  return { date_debut: `${periode}-01`, date_fin: `${periode}-${String(new Date(a, m, 0).getDate()).padStart(2, '0')}` };
+};
+
+/** Résumé des mois passés : dépenses de chaque mois (travaux et autres), payé et reste ; un clic affiche les travaux de ce mois. */
+function MoisPasses({ mois, choisi, onChoisir, depuisJanvier }) {
+  const maxi = Math.max(...mois.map((m) => m.depenses), 1);
+  return (
+    <Card className="p-4" data-testid="mois-passes">
+      <h3 className="flex items-center gap-2 text-sm font-semibold text-ink-800"><History size={16} className="text-forest-600" />Mois passés</h3>
+      {depuisJanvier > 0 && <p className="mt-0.5 text-xs text-ink-500">Dépenses depuis janvier : <span className="font-medium tabular-nums text-ink-800">{formatFCFA(depuisJanvier)}</span></p>}
+      {!mois.length ? (
+        <p className="mt-3 text-sm text-ink-500">Aucune dépense sur les mois précédents.</p>
+      ) : (
+        <ul className="mt-3 divide-y divide-ink-100">
+          {mois.map((m) => (
+            <li key={m.periode}>
+              <button type="button" onClick={() => onChoisir(m.periode)} aria-pressed={choisi === m.periode}
+                className={`w-full rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-cream-50 ${choisi === m.periode ? 'bg-forest-50' : ''}`}>
+                <span className="flex items-baseline justify-between gap-2">
+                  <span className="text-sm font-medium capitalize text-ink-800">{formatPeriode(m.periode)}</span>
+                  <span className="text-sm font-semibold tabular-nums text-ink-900">{formatFCFA(m.depenses)}</span>
+                </span>
+                <span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-ink-100">
+                  <span className="block h-full rounded-full bg-forest-500" style={{ width: `${Math.max((m.depenses / maxi) * 100, m.depenses > 0 ? 4 : 0)}%` }} />
+                </span>
+                <span className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 text-xs text-ink-500">
+                  <span className="tabular-nums">Travaux {formatFCFA(m.travaux)}{m.autres > 0 ? ` · Autres ${formatFCFA(m.autres)}` : ''}</span>
+                  {m.reste > 0 ? <span className="font-medium text-earth-700">Reste {formatFCFA(m.reste)}</span> : <span className="text-leaf-700">Soldé</span>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * Fiche d'un campement (21 nov. 2026) : ses statistiques, la liste de ses travaux (par mois) et, à côté, le résumé des
+ * dépenses des mois passés. Ses blocs, ses paiements (relevé PDF) et ses informations sont dans les autres onglets.
+ */
 export default function CampementDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const isBoss = user?.role === ROLE.BIG_BOSS;
-  const [campement, setCampement] = useState(null);
+  const [resume, setResume] = useState(null);
   const [blocs, setBlocs] = useState([]);
-  const [personnes, setPersonnes] = useState([]);
   const [plantations, setPlantations] = useState([]);
+  const [travaux, setTravaux] = useState([]);
+  const [chargeTravaux, setChargeTravaux] = useState(true);
   const [loading, setLoading] = useState(true);
-  const [onglet, setOnglet] = useState('blocs');
+  const [onglet, setOnglet] = useState('travaux');
+  const [periode, setPeriode] = useState(''); // '' = mois en cours
   const [fenetre, setFenetre] = useState(null); // 'campement' | 'bloc' | { bloc }
 
-  const charger = () => Promise.all([
-    campementsService.getById(id), blocsService.getAll({ campement_id: id }), personnesService.getAll({ campement_id: id }),
-  ]).then(([c, b, p]) => { setCampement(c); setBlocs(b); setPersonnes(p); })
-    .catch(() => setCampement(null))
-    .finally(() => setLoading(false));
+  const charger = useCallback(() => Promise.all([apercuCampementsService.resume(id), blocsService.getAll({ campement_id: id })])
+    .then(([r, b]) => { setResume(r); setBlocs(b); })
+    .catch(() => setResume(null))
+    .finally(() => setLoading(false)), [id]);
 
   useEffect(() => {
     charger();
     plantationsService.getAll().then(setPlantations).catch(() => setPlantations([]));
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [charger]);
+
+  const courante = resume?.campement.periode;
+  const choisie = periode || courante;
+
+  useEffect(() => {
+    if (!choisie) return undefined;
+    let annule = false;
+    setChargeTravaux(true);
+    const plage = choisie === TOUTES ? {} : bornes(choisie);
+    travauxService.getAll({ campement_id: id, ...plage })
+      .then((t) => { if (!annule) setTravaux(t); })
+      .catch(() => { if (!annule) setTravaux([]); })
+      .finally(() => { if (!annule) setChargeTravaux(false); });
+    return () => { annule = true; };
+  }, [id, choisie]);
+
+  const optionsMois = useMemo(() => (resume ? [
+    { value: resume.campement.periode, label: `${formatPeriode(resume.campement.periode)} · en cours` },
+    ...resume.mois_passes.map((m) => ({ value: m.periode, label: formatPeriode(m.periode) })),
+    { value: TOUTES, label: 'Toutes les périodes' },
+  ] : []), [resume]);
 
   if (loading) return <div className="space-y-4"><Skeleton className="h-8 w-48" /><Skeleton className="h-32 w-full" /></div>;
-  if (!campement) return <ErrorState message="Campement introuvable" onRetry={() => navigate('/exploitation?onglet=campements')} />;
-
-  const actives = personnes.filter((p) => p.actif).length;
+  if (!resume) return <ErrorState message="Campement introuvable" onRetry={() => navigate('/campements')} />;
+  const c = resume.campement;
+  const valides = travaux.filter((t) => t.statut !== 'ANNULE');
+  const totalAffiche = valides.reduce((s, t) => s + Number(t.montant_total || 0), 0);
+  const libelleChoix = choisie === TOUTES ? 'toutes les périodes' : formatPeriode(choisie);
 
   return (
     <div className="space-y-4 sm:space-y-5">
       <div className="flex items-center gap-3">
-        <Link to="/exploitation?onglet=campements" className="rounded-lg p-2 text-ink-500 transition-colors hover:bg-ink-50" aria-label="Retour">
+        <Link to="/campements" className="rounded-lg p-2 text-ink-500 transition-colors hover:bg-ink-50" aria-label="Retour">
           <ArrowLeft size={18} />
         </Link>
         <div className="min-w-0 flex-1">
           <PageHeader
-            title={`${campement.code} — ${campement.nom}`}
-            subtitle={`${campement.plantation_nom} · Responsable : ${campement.responsable_nom || 'non renseigné'}`}
+            title={c.nom}
+            subtitle={`${c.plantation_nom} · Responsable : ${c.responsable_nom || 'non renseigné'}${c.responsable_telephone ? ` (${c.responsable_telephone})` : ''}`}
             icon={TreePine}
             actions={(
               <>
+                <Link to={`/rapport-mois?onglet=fiche&campement=${c.id}`}
+                  className="btn border border-ink-200 bg-white px-3 py-1.5 text-sm text-ink-700 hover:bg-ink-50">
+                  <ClipboardPen size={15} /> Fiche des travaux
+                </Link>
                 <Button size="sm" variant="outline" onClick={() => setFenetre('bloc')}><Plus size={16} /> Nouveau bloc</Button>
-                {isBoss && <Button size="sm" variant="outline" onClick={() => setFenetre('campement')}><Pencil size={15} /> Modifier</Button>}
+                <Button size="sm" variant="outline" onClick={() => setFenetre('campement')}><Pencil size={15} /> Modifier</Button>
               </>
             )}
           />
@@ -79,10 +153,11 @@ export default function CampementDetailPage() {
       </div>
 
       <KpiGrid items={[
-        { label: 'Superficie', value: formatNumber(campement.superficie), unit: 'ha', icon: MapPin, accent: 'forest' },
-        { label: 'Blocs', value: blocs.length, icon: Leaf, accent: 'leaf' },
-        { label: 'Personnes', value: actives, icon: Users, accent: 'sage' },
-        { label: 'Responsable', value: campement.responsable_nom || '—', icon: UserCircle, accent: 'olive' },
+        { label: `Travaux · ${formatPeriode(c.periode)}`, value: formatNumber(c.du_mois), unit: 'FCFA', icon: Wallet, accent: 'forest' },
+        { label: 'Dépenses du mois', value: formatNumber(c.depenses_mois), unit: 'FCFA', icon: Receipt, accent: 'olive' },
+        { label: 'Payé dans le mois', value: formatNumber(c.paye_mois), unit: 'FCFA', icon: CheckCircle2, accent: 'leaf' },
+        { label: 'Reste à payer', value: formatNumber(c.reste), unit: 'FCFA', icon: Hourglass, accent: 'earth' },
+        { label: 'Terrain', value: formatNumber(c.superficie), unit: `ha · ${c.nb_blocs} bloc${c.nb_blocs > 1 ? 's' : ''}`, icon: Ruler, accent: 'sage' },
       ]} />
 
       <div className="flex gap-1 overflow-x-auto border-b border-ink-100 scrollbar-none" role="tablist">
@@ -95,6 +170,47 @@ export default function CampementDetailPage() {
         ))}
       </div>
 
+      {onglet === 'travaux' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start">
+          <div className="min-w-0 space-y-3">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="w-full sm:w-72">
+                <Select label="Mois affiché" value={choisie} options={optionsMois} onChange={(e) => setPeriode(e.target.value)} />
+              </div>
+              <p className="text-sm text-ink-600" data-testid="total-travaux">
+                {valides.length} travail{valides.length > 1 ? 'x' : ''} · <span className="font-semibold tabular-nums text-ink-900">{formatFCFA(totalAffiche)}</span>
+              </p>
+            </div>
+            <DataTable
+              columns={colonnesTravaux}
+              data={travaux}
+              loading={chargeTravaux}
+              searchPlaceholder="Rechercher un travail..."
+              searchKeys={['activite', 'bloc_nom']}
+              emptyTitle={`Aucun travail sur ${libelleChoix}`}
+            />
+          </div>
+          <aside className="space-y-4">
+            <MoisPasses mois={resume.mois_passes} choisi={choisie} onChoisir={setPeriode} depuisJanvier={resume.depenses_annee} />
+            {resume.par_activite.length > 0 && (
+              <Card className="p-4">
+                <h3 className="text-sm font-semibold text-ink-800">Activités · {formatPeriode(c.periode)}</h3>
+                <ul className="mt-3 space-y-1.5">
+                  {resume.par_activite.slice(0, 6).map((a) => (
+                    <li key={a.activite} className="flex items-baseline justify-between gap-2 text-sm">
+                      <span className="min-w-0 truncate text-ink-700">{a.activite}</span>
+                      <span className="shrink-0 font-medium tabular-nums text-ink-900">{formatFCFA(a.montant)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
+          </aside>
+        </div>
+      )}
+
+      {onglet === 'compte' && <CompteCampement campementId={c.id} />}
+
       {onglet === 'blocs' && (
         <Card className="animate-fade-in overflow-x-auto">
           <table className="w-full">
@@ -106,7 +222,7 @@ export default function CampementDetailPage() {
                 <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-ink-500">Aucun bloc dans ce campement : créez-en un avec « Nouveau bloc ».</td></tr>
               ) : blocs.map((b) => (
                 <tr key={b.id} className="table-row-hover cursor-pointer" onClick={() => navigate(`/blocs/${b.id}`)}>
-                  <td className={TD}><span className="font-medium text-ink-800">{b.nom}</span><span className="block text-xs tabular-nums text-forest-700">{b.code}</span></td>
+                  <td className={TD}><span className="font-medium text-ink-800">{b.nom}</span></td>
                   <td className={`${TD} tabular-nums`}>{formatNumber(b.nombre_plantes)}</td>
                   <td className={`${TD} tabular-nums`}>{formatNumber(b.superficie)} ha</td>
                   <td className={TD}><Badge status={b.actif ? 'active' : 'inactive'}>{b.actif ? 'Actif' : 'Inactif'}</Badge></td>
@@ -121,51 +237,27 @@ export default function CampementDetailPage() {
         </Card>
       )}
 
-      {onglet === 'personnes' && (
-        <Card className="animate-fade-in overflow-x-auto">
-          <table className="w-full">
-            <thead className="border-b border-ink-100 bg-cream-50/50">
-              <tr><th className={TH}>Matricule</th><th className={TH}>Nom</th><th className={TH}>Fonction</th><th className={TH}>Téléphone</th><th className={TH}>Statut</th></tr>
-            </thead>
-            <tbody className="divide-y divide-ink-100/60">
-              {personnes.length === 0 ? (
-                <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-ink-500">Aucune personne enregistrée dans ce campement</td></tr>
-              ) : personnes.map((p) => (
-                <tr key={p.id}>
-                  <td className={TD}><span className="text-xs tabular-nums text-forest-700">{p.matricule}</span></td>
-                  <td className={TD}><span className="font-medium text-ink-800">{p.prenom} {p.nom}</span></td>
-                  <td className={TD}>{p.fonction_libelle || '—'}</td>
-                  <td className={`${TD} tabular-nums`}>{p.telephone || '—'}</td>
-                  <td className={TD}><Badge status={p.actif ? 'active' : 'inactive'}>{p.actif ? 'Active' : 'Inactive'}</Badge></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
-
       {onglet === 'info' && (
         <Card className="animate-fade-in p-5">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <Info label="Code"><span className="tabular-nums">{campement.code}</span></Info>
-            <Info label="Nom">{campement.nom}</Info>
-            <Info label="Plantation"><Link to={`/plantations/${campement.plantation_id}`} className="text-forest-700 hover:underline">{campement.plantation_nom}</Link></Info>
-            <Info label="Responsable">{campement.responsable_nom || '—'}</Info>
-            <Info label="Localisation">{campement.localisation || '—'}</Info>
-            <Info label="Superficie (somme des blocs)">{Number(campement.superficie) > 0 ? <span className="tabular-nums">{formatNumber(campement.superficie)} ha</span> : '—'}</Info>
-            <Info label="Statut"><Badge status={campement.actif ? 'active' : 'inactive'}>{campement.actif ? 'Actif' : 'Inactif'}</Badge></Info>
-            <Info label="Créé le"><span className="tabular-nums">{formatDate(campement.created_at)}</span></Info>
+            <Info label="Nom">{c.nom}</Info>
+            <Info label="Plantation"><Link to={`/plantations/${c.plantation_id}`} className="text-forest-700 hover:underline">{c.plantation_nom}</Link></Info>
+            <Info label="Responsable">{c.responsable_nom || '—'}</Info>
+            <Info label="Téléphone du responsable">{c.responsable_telephone || '—'}</Info>
+            <Info label="Localisation">{c.localisation || '—'}</Info>
+            <Info label="Superficie (somme des blocs)">{c.superficie > 0 ? <span className="tabular-nums">{formatNumber(c.superficie)} ha</span> : '—'}</Info>
+            <Info label="Plants">{c.nombre_plantes > 0 ? <span className="tabular-nums">{formatNumber(c.nombre_plantes)}</span> : '—'}</Info>
+            <Info label="Statut"><Badge status={c.actif ? 'active' : 'inactive'}>{c.actif ? 'Actif' : 'Inactif'}</Badge></Info>
+            <Info label="Dernière saisie"><span className="tabular-nums">{c.derniere_saisie ? formatDate(c.derniere_saisie) : '—'}</span></Info>
           </div>
-          {campement.description && <p className="mt-4 whitespace-pre-line text-sm text-ink-600">{campement.description}</p>}
+          {c.description && <p className="mt-4 whitespace-pre-line text-sm text-ink-600">{c.description}</p>}
         </Card>
       )}
 
       <BlocModal open={fenetre === 'bloc' || !!fenetre?.bloc} onClose={() => setFenetre(null)} bloc={fenetre?.bloc || null}
-        campements={[campement]} campementIdDefaut={campement.id} onEnregistre={() => charger()} />
-      {isBoss && (
-        <CampementModal open={fenetre === 'campement'} onClose={() => setFenetre(null)} campement={campement} plantations={plantations}
-          onEnregistre={() => charger()} />
-      )}
+        campements={[{ id: c.id, nom: c.nom, actif: c.actif }]} campementIdDefaut={c.id} onEnregistre={() => charger()} />
+      <CampementModal open={fenetre === 'campement'} onClose={() => setFenetre(null)} campement={c} plantations={plantations}
+        onEnregistre={() => charger()} />
     </div>
   );
 }

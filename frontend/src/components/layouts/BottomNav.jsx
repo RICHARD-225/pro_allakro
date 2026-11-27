@@ -1,11 +1,11 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Wallet, HardHat, CreditCard, Menu } from 'lucide-react';
+import { LayoutDashboard, FileBarChart, HardHat, CreditCard, Menu } from 'lucide-react';
 
 // Navigation mobile : accès rapide aux sections les plus utilisées
 const NAV_ITEMS = [
   { to: '/dashboard', label: 'Accueil', icon: LayoutDashboard },
   { to: '/travaux', label: 'Travaux', icon: HardHat },
-  { to: '/salaires', label: 'Salaires', icon: Wallet },
+  { to: '/bilan', label: 'Bilan', icon: FileBarChart },
   { to: '/depenses', label: 'Dépenses', icon: CreditCard },
 ];
 

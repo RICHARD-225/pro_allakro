@@ -4,16 +4,15 @@ Scripts pour tester l'application **dans un vrai navigateur** (Edge sans fenêtr
 
 | Fichier | Rôle |
 |---|---|
-| `e2e_complet.mjs` | Test de bout en bout (197 vérifications) : travaux, salaires, paiements, reçus (aperçu, impression), annulations, suppressions, dépenses, stock, bilan, droits du superviseur, mobile, thème sombre. Affiche `OK` / `ÉCHEC` et un total. |
+| `e2e_complet.mjs` | Test de bout en bout (140 vérifications depuis la refonte client) : saisie d'activité et plafonds, bilan mensuel et paiements de campement, reçus, annulations, suppressions, dépenses, stock, compte unique, sécurité de la session, mobile, thème sombre. Affiche `OK` / `ÉCHEC` et un total. |
 | `captures_modif.mjs` | Captures des écrans de paiement et de reçu (bureau 1 440 px et mobile 390 px) et PDF d'impression du reçu. |
 | `captures_serie3.mjs` | Captures de la troisième série (utilisateurs : création et suivi, dépenses, stock, paiements, travaux) à 1 440 px et 390 px, avec mesure du débordement horizontal. |
 | `captures_typo.mjs` | Captures de toutes les pages et des principaux formulaires, bureau et mobile. |
-| `pentest.py` | Test d'intrusion **automatisé interne** (77 contrôles : authentification, injections SQL, XSS, CSRF, accès entre rôles, limites de débit, en-têtes, chemins, entrées malformées) contre une instance en mode production sur le port 8002. Ce n'est **pas** un test indépendant : il ne remplace pas un audit par un tiers. |
+| `pentest.py` | Test d'intrusion **automatisé interne** (67 contrôles : authentification, jetons, injections SQL, XSS, CSRF, compte unique, limites de débit, en-têtes, chemins, entrées malformées) contre une instance en mode production sur le port 8002 (lancer avec `PYTHONUTF8=1` sous Windows). Ce n'est **pas** un test indépendant : il ne remplace pas un audit par un tiers. |
 | `captures_comparaison.mjs` + `comparer_captures.py` | Captures de 18 pages (bureau/mobile, clair/sombre) puis comparaison pixel à pixel de deux versions de l'interface (ex. avant/après une mise à jour de Tailwind). |
-| `verif_exploitation.mjs` | Parcours « Exploitation » dans le navigateur : arbre, création plantation → campement (avec nouveau responsable) → bloc, fiches, anciennes adresses, déconnexion avec confirmation, vue d'un responsable (27 vérifications). |
-| `verif_roles.mjs` | Vérifie dans le navigateur : responsables de campement proposés, bouton « voir le mot de passe », droits du superviseur (aucun bouton de structure, **et les listes s'affichent bien**). |
-| `balayage_pages.mjs` | Ouvre toutes les pages avec un Super admin puis un superviseur et signale toute réponse d'erreur de l'API (un superviseur ne doit déclencher aucun 403 sur ses pages) ou toute page « erreur ». |
-| `simuler_render.py` | Simule en local le démarrage de l'API sur Render (base vide, `DATABASE_URL`, migrations, comptes Super admin, connexion). |
+| `verif_exploitation.mjs` | Parcours « Exploitation » dans le navigateur : arbre, création plantation → campement (avec nouveau responsable) → bloc, fiches, anciennes adresses, déconnexion avec confirmation, responsable sans compte (21 vérifications). |
+| `balayage_pages.mjs` | Ouvre toutes les pages avec le compte Superviseur (compte unique) et signale toute réponse d'erreur de l'API ou toute page « erreur ». |
+| `simuler_render.py` | Simule en local le démarrage de l'API sur Render (base vide, `DATABASE_URL`, migrations, comptes Superviseur, connexion). |
 | `lancer_serveurs_test.ps1` / `arreter_serveurs_test.ps1` | Démarrent / arrêtent les serveurs de test (Django 8001, interface 5180, Edge 9333). |
 | `pg_outils.py` | Sauvegarde `pg_dump`, copie, création et suppression d'une base PostgreSQL (sans afficher les identifiants). |
 
@@ -52,7 +51,7 @@ node captures_modif.mjs captures_x   # images dans outils_tests\captures_x\
 cd ..rontend; npm run lint        # ESLint : détecte les identifiants non importés (le build Vite ne les voit pas)
 ```
 
-Les comptes de démonstration sont `admin@allakro.com` / `Allakro@2025` (Super admin) et `k.jean@allakro.com` / `Superviseur@2025`.
+Le compte de démonstration est `admin@allakro.com` / `Allakro@2025` (Superviseur, compte unique depuis la refonte client ; les responsables de campement n'ont pas de compte).
 
 ## À savoir
 

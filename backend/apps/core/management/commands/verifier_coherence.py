@@ -4,11 +4,10 @@ et comparée aux valeurs enregistrées et à celles du tableau de bord. Échoue 
 
     python manage.py verifier_coherence
 
-Règles contrôlées : montant d'un travail = quantité × prix ; rémunération = montant du travail ; net = brut − ponction ;
-payé ≤ net ; un paiement valide a UNE dépense de même montant et de même date, un paiement annulé n'en a aucune ;
-statut « Avance » seulement pour une avance dont la rémunération n'est pas soldée ; un travail annulé n'a ni paiement
-valide ni dépense ; achats = dépense unique du montant versé ; stock = somme des mouvements et jamais négatif ;
-tableau de bord = sommes recalculées, répartitions = total.
+Règles contrôlées (refonte client) : montant d'un travail = quantité × prix ; plafond du bloc respecté (cumul du mois
+par bloc, activité et unité ≤ superficie ou plants) ; un paiement de campement valide a UNE dépense de même montant, date
+et campement, un paiement annulé n'en a aucune ; payé d'un campement ≤ son dû ; achats = dépense unique du montant
+versé ; stock = somme des mouvements et jamais négatif ; tableau de bord = sommes recalculées, répartitions = total.
 """
 from decimal import Decimal
 
@@ -16,13 +15,16 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Sum
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from apps.core import formats
 from apps.accounts.models import Utilisateur
 from apps.achats.models import AchatParticulier
 from apps.exploitation.models import Travail
-from apps.finances.models import CategorieDepense, Depense, PaiementSalaire, Salaire
+from apps.core.models import Campement
+from apps.finances import campements as regles_campements
+from apps.finances.models import CategorieDepense, Depense, PaiementCampement
 from apps.finances.tableau_de_bord import TableauDeBordView, periodes_disponibles
 from apps.core.utils import parse_periode
-from apps.stock.models import MouvementStock, Produit
+from apps.stock.models import MouvementStock, Produit, stock_expression
 
 ZERO = Decimal('0')
 CENT = Decimal('0.01')
@@ -39,8 +41,7 @@ class Command(BaseCommand):
         self.erreurs = []
         self.controles = 0
         self.verifier_travaux()
-        self.verifier_remunerations()
-        self.verifier_paiements()
+        self.verifier_paiements_campement()
         self.verifier_depenses()
         self.verifier_achats()
         self.verifier_stock()
@@ -63,50 +64,59 @@ class Command(BaseCommand):
 
     # ------------------------------------------------------------------
     def verifier_travaux(self):
+        from apps.exploitation import plafonds
+        groupes = {}
         for travail in Travail.objects.select_related('type_travail', 'bloc'):
-            nom = f'Travail #{travail.pk} ({travail.activite_libelle} {travail.bloc.code})'
+            nom = f'Travail #{travail.pk} ({travail.activite_libelle} {travail.bloc.nom})'
             self.egal(travail.montant_total, (travail.quantite * travail.prix_unitaire).quantize(CENT), f'{nom} : montant ≠ quantité × prix')
+            if travail.statut != Travail.Statut.ANNULE and travail.unite in plafonds.UNITES_SAISIE:
+                cle = (travail.bloc_id, travail.type_travail_id, travail.activite_autre, travail.unite,
+                       travail.date_travail.year, travail.date_travail.month)
+                groupes.setdefault(cle, [travail.bloc, ZERO])
+                groupes[cle][1] += travail.quantite
+        for (_, _, _, unite, annee, mois), (bloc, total) in groupes.items():
+            if plafonds.capacite(bloc, unite) is None:  # kg, jours, m², litre : pas de plafond
+                continue
+            self.verifie(total <= plafonds.capacite(bloc, unite),
+                         f'Plafond dépassé : {bloc.nom} {mois:02d}/{annee} ({total} {unite} > {plafonds.capacite(bloc, unite)})')
+
+    def verifier_paiements_campement(self):
+        """
+        Paiements de campement et travaux (17 nov. 2026) : une dépense par travail valide (même montant, date, bloc),
+        aucune pour un travail annulé ni pour un paiement ; jamais plus payé que dû.
+        """
+        from apps.core.models import Campement
+        from apps.exploitation.models import Travail
+        from apps.finances import campements as regles
+        from apps.finances.models import PaiementCampement
+        self.verifie(not PaiementCampement.objects.filter(depense__isnull=False).exists(), 'Paiement de campement avec une dépense (ancien fonctionnement)')
+        for travail in Travail.objects.select_related('depense'):
+            depense = getattr(travail, 'depense', None)
+            nom = f'Travail #{travail.pk}'
             if travail.statut == Travail.Statut.ANNULE:
-                valides = PaiementSalaire.objects.filter(salaire__travail=travail, annule=False).count()
-                self.verifie(valides == 0, f'{nom} annulé mais {valides} paiement(s) valide(s)')
-
-    def verifier_remunerations(self):
-        for travail in Travail.objects.select_related('responsable'):
-            salaire = Salaire.objects.filter(travail=travail).first()
-            if travail.responsable_id and travail.montant_total > 0:
-                self.verifie(salaire is not None, f'Travail #{travail.pk} sans rémunération')
-                if salaire is not None:
-                    self.egal(salaire.montant_brut, travail.montant_total, f'Rémunération du travail #{travail.pk} ≠ montant du travail')
-        for salaire in Salaire.objects.all():
-            nom = f'Rémunération #{salaire.pk}'
-            self.egal(salaire.montant_net, salaire.montant_brut - salaire.montant_ponction, f'{nom} : net ≠ brut − ponction')
-            paye = somme(PaiementSalaire.objects.filter(salaire=salaire, annule=False), 'montant')
-            self.verifie(paye <= salaire.montant_net, f'{nom} : payé ({paye}) > net ({salaire.montant_net})')
-
-    def verifier_paiements(self):
-        categorie_salaires = CategorieDepense.objects.filter(code=CategorieDepense.CODE_SALAIRES).first()
-        for paiement in PaiementSalaire.objects.select_related('depense', 'salaire'):
-            nom = f'Paiement {paiement.numero}'
-            if paiement.annule:
-                self.verifie(paiement.depense_id is None, f'{nom} annulé mais sa dépense existe encore')
+                self.verifie(depense is None, f'{nom} annulé mais sa dépense existe encore')
                 continue
-            depense = paiement.depense
             self.verifie(depense is not None, f'{nom} sans dépense')
-            if depense is None:
-                continue
-            self.egal(depense.montant_total, paiement.montant, f'{nom} : dépense ≠ paiement')
-            self.verifie(depense.date_depense == paiement.date_paiement, f'{nom} : date de la dépense ≠ date du paiement')
-            self.verifie(categorie_salaires is not None and depense.categorie_id == categorie_salaires.pk, f'{nom} : mauvaise catégorie')
-            reste = paiement.salaire.montant_net - somme(PaiementSalaire.objects.filter(salaire=paiement.salaire, annule=False), 'montant')
-            attendu = Depense.Statut.AVANCE if paiement.est_avance and reste > 0 else Depense.Statut.PAYEE
-            self.verifie(depense.statut == attendu, f'{nom} : statut {depense.statut}, attendu {attendu}')
-        if categorie_salaires is not None:
-            orphelines = Depense.objects.filter(categorie=categorie_salaires, paiement_salaire__isnull=True).count()
-            self.verifie(orphelines == 0, f'{orphelines} dépense(s) de salaire sans paiement')
+            if depense is not None:
+                self.egal(depense.montant_total, travail.montant_total, f'{nom} : dépense ≠ montant du travail')
+                self.verifie(depense.date_depense == travail.date_travail, f'{nom} : date de la dépense ≠ date du travail')
+                self.verifie(depense.bloc_id == travail.bloc_id, f'{nom} : bloc de la dépense ≠ bloc du travail')
+        for campement in Campement.objects.filter(paiements_campement__isnull=False).distinct():
+            self.verifie(regles.paye(campement) <= regles.du(campement),
+                         f'Campement {campement.nom} : payé ({regles.paye(campement)}) supérieur au dû ({regles.du(campement)})')
+        orphelines = Depense.objects.filter(categorie__code=CategorieDepense.CODE_TRAVAUX, travail__isnull=True).count()
+        self.verifie(orphelines == 0, f'{orphelines} dépense(s) de travaux sans travail')
+        # Paiement à la saisie : il vaut ses travaux valides, et ceux-ci sont « Payée »
+        for paiement in PaiementCampement.objects.filter(annule=False, travaux_saisie__isnull=False).distinct():
+            valides = paiement.travaux_saisie.exclude(statut=Travail.Statut.ANNULE)
+            self.egal(paiement.montant, valides.aggregate(t=Sum('montant_total'))['t'] or 0,
+                      f'Paiement {paiement.numero} à la saisie ≠ montant de ses travaux')
+            self.verifie(not Depense.objects.filter(travail__in=valides).exclude(statut=Depense.Statut.PAYEE).exists(),
+                         f'Paiement {paiement.numero} à la saisie : un de ses travaux n’est pas « Payée »')
 
     def verifier_depenses(self):
         for depense in Depense.objects.select_related('categorie'):
-            if depense.categorie.code in (CategorieDepense.CODE_SALAIRES, CategorieDepense.CODE_ACHAT_PARTICULIERS):
+            if depense.categorie.code in (CategorieDepense.CODE_TRAVAUX, CategorieDepense.CODE_ACHAT_PARTICULIERS):
                 continue
             self.verifie(depense.statut == Depense.Statut.PAYEE, f'Dépense #{depense.pk} saisie à la main : statut {depense.statut}, attendu PAYEE')
             self.verifie(depense.montant_total > 0, f'Dépense #{depense.pk} : montant nul')
@@ -122,7 +132,7 @@ class Command(BaseCommand):
                 self.verifie(depense is None, f"{nom} : rien n'a été versé mais une dépense existe")
                 continue
             # La dépense de l'achat ne porte que ce qui a été versé au vendeur
-            self.verifie(depense is not None, f'{nom} sans dépense alors que {paye} FCFA ont été versés')
+            self.verifie(depense is not None, f'{nom} sans dépense alors que {formats.fcfa(paye)} ont été versés')
             if depense is not None:
                 self.egal(depense.montant_total, paye, f'{nom} : dépense ≠ montant versé')
                 attendu = Depense.Statut.PAYEE if paye >= achat.montant_total else Depense.Statut.AVANCE
@@ -147,6 +157,9 @@ class Command(BaseCommand):
             attendu = sum((m.quantite_signee for m in MouvementStock.objects.filter(produit=produit)), ZERO)
             self.egal(produit.stock_calcule, attendu, f'Stock du produit {produit.nom} ≠ somme des mouvements')
             self.verifie(produit.stock_calcule >= 0, f'Stock négatif pour {produit.nom} : {produit.stock_calcule}')
+        # Le stock se tient par campement (21 nov. 2026) : jamais négatif dans un campement
+        for ligne in (MouvementStock.objects.values('produit__nom', 'campement__nom').annotate(stock=stock_expression())):
+            self.verifie(ligne['stock'] >= 0, f"Stock négatif pour {ligne['produit__nom']} à {ligne['campement__nom']} : {ligne['stock']}")
 
     def verifier_tableau_de_bord(self):
         compte = Utilisateur.objects.select_related('role').order_by('id').first()
@@ -170,17 +183,22 @@ class Command(BaseCommand):
             self.egal(kpis['totalDepenses'], total, f'{nom} : total des dépenses')
             self.egal(kpis['depensesPayees'], somme(depenses.filter(statut='PAYEE'), 'montant_total'), f'{nom} : dépenses payées')
             self.egal(kpis['depensesAvances'], somme(depenses.filter(statut='AVANCE'), 'montant_total'), f'{nom} : avances')
-            for cle in ('depensesParCategorie', 'depensesParBloc', 'depensesParCampement', 'depensesParActivite'):
+            for cle in ('depensesParCategorie', 'depensesParCampement', 'depensesParActivite'):
                 self.egal(sum((Decimal(str(ligne['value'])) for ligne in donnees[cle]), ZERO), total, f'{nom} : {cle} ≠ total des dépenses')
 
-            salaires = Salaire.objects.filter(date_debut__range=(debut, fin), annulee=False).exclude(travail__statut='ANNULE')
-            due = somme(salaires, 'montant_net')
-            payee = somme(PaiementSalaire.objects.filter(salaire__in=salaires, annule=False), 'montant')
-            self.egal(kpis['remunerationDuee'], due, f'{nom} : rémunération due')
-            self.egal(kpis['remunerationPayee'], payee, f'{nom} : rémunération payée')
-            self.egal(kpis['resteAPayer'], max(due - payee, ZERO), f'{nom} : reste à payer')
-
             travaux = Travail.objects.exclude(statut='ANNULE').filter(date_travail__range=(debut, fin))
+            due = somme(travaux, 'montant_total')
+            payee = somme(PaiementCampement.objects.filter(annule=False, date_paiement__range=(debut, fin)), 'montant')
+            # Reste recalculé ici indépendamment : tout le dû jusqu'à la fin du mois moins tous les paiements jusque-là
+            reste = (somme(Travail.objects.exclude(statut='ANNULE').filter(date_travail__lte=fin), 'montant_total')
+                     - somme(PaiementCampement.objects.filter(annule=False, date_paiement__lte=fin), 'montant'))
+            self.egal(kpis['remunerationDuee'], due, f'{nom} : travaux dus')
+            self.egal(kpis['remunerationPayee'], payee, f'{nom} : payé aux campements')
+            self.egal(kpis['resteAPayer'], reste, f'{nom} : reste à payer (mois précédents compris)')
+            # Le bilan (état des campements) donne le même reste que le tableau de bord
+            etat = sum((regles_campements.situation(c, periode)['reste'] for c in Campement.objects.all()), ZERO)
+            self.egal(kpis['resteAPayer'], etat, f'{nom} : reste du tableau de bord ≠ reste du bilan')
+
             self.verifie(kpis['nbTravaux'] == travaux.count(), f'{nom} : nombre de travaux')
             self.egal(kpis['montantTravaux'], somme(travaux, 'montant_total'), f'{nom} : montant des travaux')
             achats = AchatParticulier.objects.filter(date_achat__range=(debut, fin))

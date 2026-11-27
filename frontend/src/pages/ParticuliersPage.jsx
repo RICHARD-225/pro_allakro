@@ -2,34 +2,31 @@ import { useState, useEffect } from 'react';
 import { ShoppingBag, Plus, Scale, Users, HandCoins, FileDown } from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
 import RowActions from '@/components/RowActions';
-import BlocPicker from '@/components/BlocPicker';
+import CampementFiltre from '@/components/CampementFiltre';
 import AchatFormulaire, { UNITE_ACHAT } from '@/pages/particuliers/AchatFormulaire';
 import { AchatEnregistre, ReglementAchat } from '@/pages/particuliers/FenetresAchat';
 import { colonnesAchats } from '@/pages/particuliers/colonnes';
-import { DataTable, Button, ErrorState, KpiGrid, Select } from '@/components/ui';
+import { DataTable, Button, ErrorState, FiltrePeriode, KpiGrid, Select } from '@/components/ui';
+import { PERIODE_DU_MOIS, erreurPeriode, periodeActive, plagePeriode } from '@/components/ui/FiltrePeriode';
 import { compterFiltres } from '@/components/ui/Filtres';
 import { useToast } from '@/contexts/ToastContext';
-import { useAuth } from '@/contexts/AuthContext';
 import { useSuppression } from '@/hooks/useSuppression';
 import { useListeServeur } from '@/hooks/useListeServeur';
-import { achatsParticuliersService, particuliersService, campementsService, blocsService, unitesService } from '@/services';
+import { achatsParticuliersService, particuliersService, campementsService, unitesService } from '@/services';
 import { formatFCFA, formatNumber } from '@/utils/format';
 import { showServerErrors, today } from '@/utils/errors';
-import { ROLE, STATUT_ACHAT_LABELS } from '@/constants';
+import { STATUT_ACHAT_LABELS } from '@/constants';
 
 const emptyForm = () => ({
   particulier_id: '', particulier_nom: '', particulier_telephone: '', designation: '', poids: '', unite_poids: 'kg',
-  prix_unitaire: '', date_achat: today(), campement_id: '', bloc_id: '', montant_verse: '', type_paiement: 'ESPECES',
+  prix_unitaire: '', date_achat: today(), campement_id: '', montant_verse: '', type_paiement: 'ESPECES',
 });
 
 export default function ParticuliersPage() {
-  const { user } = useAuth();
-  const isBoss = user?.role === ROLE.BIG_BOSS;
   const [particuliers, setParticuliers] = useState([]);
   const [campements, setCampements] = useState([]);
-  const [blocs, setBlocs] = useState([]);
   const [error, setError] = useState(false);
-  const [filtreBloc, setFiltreBloc] = useState({ campement_id: '', bloc_id: '' });
+  const [filtreCampement, setFiltreCampement] = useState('');
   const [filterStatut, setFilterStatut] = useState('');
   const [unites, setUnites] = useState([]);
   const [edition, setEdition] = useState(null); // null fermé · 'nouveau' · achat modifié
@@ -44,23 +41,25 @@ export default function ParticuliersPage() {
   const toast = useToast();
   const enModification = edition && edition !== 'nouveau';
 
-  // Liste paginée par le serveur : page, recherche, tri, filtres (paiement, campement / bloc) et indicateurs de toutes les lignes filtrées
+  // Liste paginée par le serveur : page, recherche, tri, filtres (paiement, campement) et indicateurs de toutes les lignes filtrées
+  const [periode, setPeriode] = useState(PERIODE_DU_MOIS);
   const { lignes, totaux, serveur, chargement: loading, erreur, recharger } = useListeServeur({
     charger: (p) => achatsParticuliersService.page(p),
     totaux: (p) => achatsParticuliersService.totaux(p),
-    filtres: { statut: filterStatut, campement_id: filtreBloc.campement_id, bloc_id: filtreBloc.bloc_id },
+    filtres: { statut: filterStatut, campement_id: filtreCampement, ...plagePeriode(periode) },
+    actif: !erreurPeriode(periode),
   });
   useEffect(() => { if (erreur) setError(true); }, [erreur]);
 
-  const load = () => Promise.all([particuliersService.getAll(), campementsService.getAll(), blocsService.getAll(), unitesService.getAll()])
-    .then(([p, c, b, u]) => { setParticuliers(p); setCampements(c); setBlocs(b); setUnites(u.unites); })
+  const load = () => Promise.all([particuliersService.getAll(), campementsService.getAll(), unitesService.getAll()])
+    .then(([p, c, u]) => { setParticuliers(p); setCampements(c); setUnites(u.unites); })
     .catch(() => setError(true));
 
   const { demander, dialogue } = useSuppression({
     supprimer: (row) => achatsParticuliersService.remove(row.id),
     apres: () => recharger(),
-    message: (row) => `Supprimer l'achat ${row.reference} (${formatFCFA(row.montant_total)}) ? Ses paiements et la dépense associée seront aussi supprimés.`,
-    succes: (row) => `Achat ${row.reference} supprimé (ainsi que sa dépense)`,
+    message: (row) => `Supprimer l'achat à ${row.particulier_nom} (${formatFCFA(row.montant_total)}) ? Ses paiements et la dépense associée seront aussi supprimés.`,
+    succes: () => 'Achat supprimé (ainsi que sa dépense)',
   });
 
   const telechargerRecu = async (achat) => {
@@ -90,7 +89,6 @@ export default function ParticuliersPage() {
         ...emptyForm(), particulier_id: achat.particulier_id, particulier_telephone: achat.particulier_telephone || '',
         designation: achat.designation, poids: String(achat.poids), unite_poids: achat.unite_poids || UNITE_ACHAT,
         prix_unitaire: String(achat.prix_unitaire), date_achat: achat.date_achat, campement_id: achat.campement_id,
-        bloc_id: achat.bloc_id,
       }
       : emptyForm());
     setFormErrors({});
@@ -113,7 +111,7 @@ export default function ParticuliersPage() {
     if (!(Number(form.prix_unitaire) > 0)) errs.prix_unitaire = 'Le prix unitaire doit être supérieur à 0';
     if (!form.date_achat) errs.date_achat = 'La date est obligatoire';
     else if (form.date_achat > today()) errs.date_achat = 'La date ne peut pas être dans le futur';
-    if (!form.bloc_id) errs.bloc_id = 'Le bloc est obligatoire';
+    if (!form.campement_id) errs.campement_id = 'Choisissez le campement';
     if (!enModification && form.montant_verse !== '' && (Number(form.montant_verse) < 0 || Number(form.montant_verse) > montant)) errs.montant_verse = `Entre 0 et ${formatFCFA(montant)}`;
     if (enModification && montant < edition.montant_paye) errs.poids = `Le montant serait inférieur au déjà payé (${formatFCFA(edition.montant_paye)})`;
     setFormErrors(errs);
@@ -131,15 +129,15 @@ export default function ParticuliersPage() {
       unite_poids: form.unite_poids,
       prix_unitaire: Number(form.prix_unitaire),
       date_achat: form.date_achat,
-      bloc_id: form.bloc_id,
+      campement_id: form.campement_id,
     };
     try {
       if (enModification) {
-        const achat = await achatsParticuliersService.update(edition.id, commun);
+        await achatsParticuliersService.update(edition.id, commun);
         await load();
         recharger();
         setEdition(null);
-        toast.success(`Achat ${achat.reference} modifié — dépense mise à jour`);
+        toast.success('Achat modifié — dépense mise à jour');
       } else {
         const achat = await achatsParticuliersService.create({
           ...commun,
@@ -169,7 +167,7 @@ export default function ParticuliersPage() {
     try {
       const maj = await achatsParticuliersService.payer(aRegler.id, { ...reglement, montant: Number(reglement.montant) });
       recharger();
-      toast.success(`Paiement enregistré — ${maj.reference} : ${STATUT_ACHAT_LABELS[maj.statut].toLowerCase()}`);
+      toast.success(`Paiement enregistré — achat ${STATUT_ACHAT_LABELS[maj.statut].toLowerCase()}`);
       setARegler(null);
     } catch (err) {
       showServerErrors(err, { setFormErrors: setReglementErrors, toast });
@@ -183,12 +181,12 @@ export default function ParticuliersPage() {
   // « Régler » quand il reste à payer, reçu et modification visibles ; suppression dans le menu « ⋯ »
   // (bouton du reçu au même format que « Modifier » et « ⋯ » : même couleur, même zone tactile)
   const ActionsCell = ({ row }) => (
-    <RowActions onEdit={() => ouvrir(row)} onDelete={isBoss ? () => demander(row) : undefined}>
+    <RowActions onEdit={() => ouvrir(row)} onDelete={() => demander(row)}>
       {row.reste > 0 && (
         <Button variant="outline" size="sm" className="mr-1" onClick={() => openReglement(row)}><HandCoins size={14} /> Régler</Button>
       )}
       <button type="button" onClick={() => telechargerRecu(row)} disabled={telechargement === row.id} title="Reçu PDF"
-        aria-label={`Reçu de l'achat ${row.reference}`}
+        aria-label={`Reçu de l'achat à ${row.particulier_nom}`}
         className="rounded-lg p-2.5 text-ink-500 transition-colors hover:bg-forest-50 hover:text-forest-700 disabled:cursor-not-allowed disabled:opacity-35 md:p-1.5">
         <FileDown size={15} />
       </button>
@@ -232,11 +230,12 @@ export default function ParticuliersPage() {
               placeholder="Paiement" emptyLabel="Tous les paiements"
               className="w-full sm:w-40"
             />
-            <BlocPicker mode="filter" campements={campements} blocs={blocs} value={filtreBloc} onChange={setFiltreBloc} />
+            <FiltrePeriode value={periode} onChange={setPeriode} />
+            <CampementFiltre campements={campements} value={filtreCampement} onChange={setFiltreCampement} />
           </>
         )}
-        filtersActive={compterFiltres(filterStatut, filtreBloc.campement_id, filtreBloc.bloc_id)}
-        onResetFilters={() => { setFilterStatut(''); setFiltreBloc({ campement_id: '', bloc_id: '' }); }}
+        filtersActive={compterFiltres(filterStatut, filtreCampement) + (periodeActive(periode) ? 1 : 0)}
+        onResetFilters={() => { setFilterStatut(''); setFiltreCampement(''); setPeriode(PERIODE_DU_MOIS); }}
       />
 
       {dialogue}
@@ -244,7 +243,7 @@ export default function ParticuliersPage() {
       <AchatFormulaire
         edition={edition} enModification={enModification} form={form} setForm={setForm} formErrors={formErrors} saving={saving}
         onClose={() => setEdition(null)} onSubmit={handleSubmit} particuliers={particuliers} unites={unites} campements={campements}
-        blocs={blocs} montant={montant} nouveauVendeur={nouveauVendeur} choisirVendeur={choisirVendeur}
+        montant={montant} nouveauVendeur={nouveauVendeur} choisirVendeur={choisirVendeur}
       />
 
       <ReglementAchat

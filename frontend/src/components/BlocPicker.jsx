@@ -43,7 +43,7 @@ export default function BlocPicker({ campements = [], blocs = [], value, onChang
       <Select
         label={isFilter ? undefined : 'Bloc'}
         required={required}
-        options={blocsDuCampement.map((b) => ({ value: b.id, label: `${b.code} — ${b.nom}` }))}
+        options={blocsDuCampement.map((b) => ({ value: b.id, label: b.nom }))}
         placeholder={isFilter ? 'Bloc' : 'Choisir un bloc'}
         emptyLabel={isFilter ? 'Tous les blocs' : undefined}
         value={blocId}

@@ -1,10 +1,10 @@
 """
 Clôture mensuelle : un mois clôturé est figé.
 
-- clôturer : copie les chiffres du mois (tableau de bord de toute l'exploitation) dans `resume` ; réservé au Super admin, mois terminé seulement ;
+- clôturer : copie les chiffres du mois (tableau de bord de toute l'exploitation) dans `resume` ; mois terminé seulement ;
 - tant que le mois est clôturé, toute écriture sur une donnée de ce mois est refusée (travaux, dépenses, achats, mouvements de stock,
   rémunérations, paiements dont la date OU celle de la rémunération / de l'achat tombe dans le mois) ;
-- rouvrir : le Super admin lève la clôture (tracée au journal) ; le contrôle `verifier_coherence` compare les chiffres d'un mois clôturé à sa copie.
+- rouvrir : le Superviseur lève la clôture (tracée au journal) ; le contrôle `verifier_coherence` compare les chiffres d'un mois clôturé à sa copie.
 """
 from django.utils import timezone
 from rest_framework import serializers
@@ -29,12 +29,12 @@ def verifier_ouverte(*dates):
         noms = ', '.join(libelle_periode(p) for p in sorted(fermes))
         raise serializers.ValidationError({'detail': (
             f"La période {noms} est clôturée : aucune écriture n'est possible sur ses données. "
-            "Le Super admin peut rouvrir le mois (Bilan mensuel).")})
+            "Le Superviseur peut rouvrir le mois (Bilan mensuel).")})
 
 
 def resume_periode(periode):
     from .tableau_de_bord import construire_tableau, periodes_disponibles
-    donnees = construire_tableau(periode, periodes_disponibles(), None, None)
+    donnees = construire_tableau(periode, periodes_disponibles())
     donnees.pop('periodes', None)
     donnees.pop('periode', None)
     return donnees

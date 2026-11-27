@@ -7,20 +7,20 @@ const EMPTY = {
   periodes: [],
   kpis: {
     totalDepenses: 0, depensesEvolution: 0, depensesPayees: 0, depensesAvances: 0, remunerationDuee: 0,
-    remunerationPayee: 0, resteAPayer: 0, tauxPaiement: 0, nbTravaux: 0, montantTravaux: 0, quantiteTotale: 0,
+    remunerationPayee: 0, resteAPayer: 0, restePrecedent: 0, tauxPaiement: 0, nbTravaux: 0, montantTravaux: 0, quantiteTotale: 0,
     stockDisponible: 0, valeurStock: 0, achatsParticuliers: 0, nbAchats: 0, blocsActifs: 0,
   },
   depensesParCategorie: [],
   depensesParCampement: [],
-  depensesParBloc: [],
   depensesParActivite: [],
+  depensesParRubrique: [],
   depensesEvolutionData: [],
   remunerationData: [],
   travauxData: [],
   stockAlerts: [],
 };
 
-export function useDashboardData({ periode, campement_id, bloc_id } = {}) {
+export function useDashboardData({ periode, campement_id } = {}) {
   const [data, setData] = useState(EMPTY);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -28,12 +28,12 @@ export function useDashboardData({ periode, campement_id, bloc_id } = {}) {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    dashboardService.get({ periode, campement_id, bloc_id })
+    dashboardService.get({ periode, campement_id })
       .then((result) => { if (active) { setData(result); setError(null); } })
       .catch((err) => { if (active) setError(err); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [periode, campement_id, bloc_id]);
+  }, [periode, campement_id]);
 
   return { data, loading, error };
 }

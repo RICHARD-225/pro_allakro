@@ -13,7 +13,6 @@ from rest_framework.response import Response
 from apps.core.utils import parse_date_filtre, parse_periode
 
 from .models import Journal
-from .permissions import IsBigBoss
 
 
 def client_ip(request):
@@ -55,7 +54,7 @@ def log_action(request, action, entite, objet=None, details=''):
 class BaseViewSet(viewsets.ModelViewSet):
     """
     ViewSet de base :
-    - authentification obligatoire ; certaines actions réservées au Super admin (`big_boss_actions`)
+    - authentification obligatoire (un seul compte, le Superviseur, qui a tous les droits)
     - journal d'audit automatique (création / modification / suppression)
     - filtres simples par paramètres d'URL (`filter_map`) et par période (`periode_field`) :
       `periode=AAAA-MM`, ou `date_debut=AAAA-MM-JJ` et/ou `date_fin=AAAA-MM-JJ` (bornes incluses)
@@ -64,16 +63,12 @@ class BaseViewSet(viewsets.ModelViewSet):
     """
 
     permission_classes = [IsAuthenticated]
-    big_boss_actions = ('destroy',)
     audit_label = ''
     filter_map = {}
     periode_field = None
     # Date de création décroissante quand le modèle en a une ; sinon l'identifiant (ordre de saisie).
     # À écrire explicitement : un annotate() fait perdre le Meta.ordering du modèle.
     ordre_defaut = ('-id',)
-    # Périmètre d'un superviseur : chemin ORM vers l'identifiant du campement (None = donnée commune à tous les comptes).
-    # Le Super admin voit toute l'exploitation ; un superviseur ne voit et ne modifie que les données de son campement.
-    perimetre_lookup = None
     # Liste paginée côté serveur (voir `list`) : champs texte de la recherche (`q`), clés de tri acceptées (`ordering`) et
     # agrégats de la route `totaux/` (indicateurs de la page, calculés sur TOUTES les lignes filtrées, pas sur la page affichée)
     search_fields = ()
@@ -82,44 +77,13 @@ class BaseViewSet(viewsets.ModelViewSet):
     taille_page_defaut = 25
     taille_page_max = 200
 
-    def perimetre(self, queryset, ids):
-        """Restreint un queryset aux campements `ids` (redéfini quand le lien au campement n'est pas un simple chemin)."""
-        if self.perimetre_lookup is None:
-            return queryset
-        return queryset.filter(**{f'{self.perimetre_lookup}__in': ids})
-
-    def _campements_autorises(self):
-        user = getattr(self.request, 'user', None)
-        return user.campements_autorises() if hasattr(user, 'campements_autorises') else None
-
-    def verifier_perimetre(self, instance):
-        """Après une écriture (dans la transaction) : l'élément doit appartenir au campement du superviseur, sinon tout est annulé."""
-        ids = self._campements_autorises()
-        if ids is None:
-            return
-        base = type(instance)._default_manager.all()
-        if not self.perimetre(base, ids).filter(pk=instance.pk).exists():
-            raise exceptions.PermissionDenied("Cet élément ne se trouve pas dans votre campement : action refusée.")
-        self.verifier_references(instance, ids)
-
     def verifier_cloture(self, *dates):
         """Refuse l'écriture sur une donnée dont la date tombe dans un mois clôturé."""
         from apps.finances.clotures import verifier_ouverte
         verifier_ouverte(*dates)
 
-    def verifier_references(self, instance, ids):
-        """Point d'extension : contrôle des éléments liés (ex. personnes d'un travail)."""
-
-    def get_permissions(self):
-        if self.action in self.big_boss_actions:
-            return [IsAuthenticated(), IsBigBoss()]
-        return super().get_permissions()
-
     def get_queryset(self):
         queryset = super().get_queryset()
-        ids = self._campements_autorises()
-        if ids is not None:
-            queryset = self.perimetre(queryset, ids)
         params = self.request.query_params
         for param, lookup in self.filter_map.items():
             value = params.get(param)
@@ -210,7 +174,6 @@ class BaseViewSet(viewsets.ModelViewSet):
             self.verifier_cloture(serializer.validated_data.get(self.periode_field))
         with doublon_refuse():
             instance = serializer.save()
-            self.verifier_perimetre(instance)
         log_action(self.request, 'Création', self.audit_label, instance, self.describe(instance))
 
     def perform_update(self, serializer):
@@ -218,7 +181,6 @@ class BaseViewSet(viewsets.ModelViewSet):
             self.verifier_cloture(getattr(serializer.instance, self.periode_field, None), serializer.validated_data.get(self.periode_field))
         with doublon_refuse():
             instance = serializer.save()
-            self.verifier_perimetre(instance)
         log_action(self.request, 'Modification', self.audit_label, instance, self.describe(instance))
 
     def perform_destroy(self, instance):
@@ -237,9 +199,4 @@ class BaseViewSet(viewsets.ModelViewSet):
         log_action(self.request, 'Suppression', self.audit_label, instance, details)
 
 
-class CodePreviewMixin:
-    """GET .../prochain-code/ : code qui sera attribué au prochain enregistrement."""
 
-    @action(detail=False, methods=['get'], url_path='prochain-code')
-    def prochain_code(self, request):
-        return Response({'code': self.get_queryset().model.preview_code()})

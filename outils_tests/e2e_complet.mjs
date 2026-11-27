@@ -20,6 +20,7 @@ const verifier = (condition, etape, detail = '') => (condition ? ok(etape, detai
 // Edge est lancé à part (sans fenêtre, port de débogage 9333)
 const navigateur = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });
 const page = await navigateur.newPage();
+await page.setCacheEnabled(false);
 await page.bringToFront();
 await page.setViewport({ width: 1440, height: 900 });
 const cdp = await page.createCDPSession();
@@ -215,11 +216,11 @@ const connexion = async (email, motDePasse) => {
   await attendreReseau();
 };
 
-// ================================================================== Super admin
+// ================================================================== Superviseur (compte principal)
 let contexte = {};
-await etape('Connexion Super admin', async () => {
+await etape('Connexion Superviseur', async () => {
   await connexion('admin@allakro.com', 'Allakro@2025');
-  ok('Connexion Super admin', await page.evaluate(() => location.pathname));
+  ok('Connexion Superviseur', await page.evaluate(() => location.pathname));
 });
 
 await etape('Menu latéral', async () => {
@@ -230,342 +231,449 @@ await etape('Menu latéral', async () => {
   });
   await pause(300);
   const liens = await page.evaluate(() => [...document.querySelectorAll('aside nav a')].map((e) => e.innerText.trim()));
-  verifier(liens.includes('Salaires') && liens.includes('Personnes') && liens.includes('Activités'), 'Menu : Salaires, Personnes, Activités présents', liens.join(' | '));
-  verifier(!liens.some((l) => ['Équipes', 'Paiements', 'Rémunérations'].includes(l)), 'Menu : plus de sections Équipes / Paiements / Rémunérations', ouvrir && menu.length);
+  verifier(liens.includes('Gestion du quotidien') && liens.includes('Activités') && liens.includes('Travaux effectués') && liens.includes('Dépenses') && !liens.includes('Avancement'),
+    'Menu : Gestion du quotidien, Travaux et Dépenses (gardés dans le menu) ; plus d’Avancement', liens.join(' | '));
+  verifier(!liens.some((l) => ['Exploitation', 'Bilan mensuel', 'Rapports à imprimer'].includes(l)) && !menu.includes('Rapports'),
+    'Menu : plus d’« Exploitation » ni de liste Rapports (déplacée dans la barre de la gestion)', menu.join(' | '));
+  verifier(!liens.some((l) => ['Personnes', 'Salaires', 'Équipes', 'Paiements', 'Rémunérations'].includes(l)),
+    'Menu : plus de Personnes, Salaires, Équipes ni Rémunérations (refonte client)', ouvrir && menu.length);
   verifier(!liens.includes('Prévisions'), 'Menu : plus de section Prévisions', liens.join(' | '));
   const couleurs = await page.evaluate(() => ({
     sidebar: getComputedStyle(document.querySelector('aside.app-sidebar')).backgroundImage,
-    header: getComputedStyle(document.querySelector('header.app-header')).backgroundImage,
+    header: getComputedStyle(document.querySelector('header.app-header')).backgroundColor,
   }));
-  verifier(/rgb\(33, 70, 46\)/.test(couleurs.sidebar) && /rgb\(38, 87, 55\)/.test(couleurs.header), 'Identité verte (barre latérale et en-tête)', JSON.stringify(couleurs));
+  // Refonte du 17 nov. 2026 : barre latérale verte (identité), en-tête blanc
+  verifier(/rgb\(23, 58, 38\)/.test(couleurs.sidebar) && /rgba?\(255, 255, 255/.test(couleurs.header), 'Identité verte (barre latérale), en-tête blanc', JSON.stringify(couleurs));
   await ecran('01_dashboard_clair');
 });
 
-// Données de référence du test (bloc dont le campement a au moins 4 personnes actives)
-await etape('Données de référence', async () => {
-  const blocs = (await api('GET', '/blocs/')).donnees;
-  const personnes = (await api('GET', '/personnes/?actif=true')).donnees;
-  for (const b of blocs.filter((x) => x.actif)) {
-    // Les personnes sont enregistrées au niveau du campement : celles du campement du bloc travaillent sur ce bloc
-    const p = personnes.filter((x) => String(x.campement_id) === String(b.campement_id) && x.actif);
-    if (p.length >= 4) { contexte = { bloc: b, personnes: p.slice(0, 4) }; break; }
+// ------------------------------------------------------------------ Gestion du quotidien (21 nov. 2026)
+await etape('Gestion du quotidien : barre commune, liste des campements, fiche, personnel', async () => {
+  await aller('/exploitation');
+  await pause(600);
+  verifier(await page.evaluate(() => location.pathname === '/campements'), 'Ancienne adresse /exploitation → Campements');
+  const barre = await page.evaluate(() => {
+    const nav = document.querySelector('nav[aria-label="Gestion du quotidien"]');
+    const onglets = [...nav.querySelectorAll('[role=tab]')];
+    return { libelles: onglets.map((o) => o.textContent.trim()), xRapports: nav.querySelector('[data-testid=gestion-rapports]').getBoundingClientRect().left,
+      xDernier: onglets[onglets.length - 1].getBoundingClientRect().right };
+  });
+  verifier(barre.libelles.join('|') === 'Campements|Travaux|Dépenses|Blocs|Personnel|Plantations', 'Barre : onglets du plus au moins utilisé', barre.libelles.join(' | '));
+  verifier(barre.xRapports > barre.xDernier, 'Barre : « Rapports » reste à droite');
+  await page.click('[data-testid=gestion-rapports]');
+  await pause(300);
+  const liensRapports = await page.evaluate(() => [...document.querySelectorAll('[role=menuitem]')].map((a) => `${a.textContent.trim()}=${a.getAttribute('href')}`));
+  verifier(liensRapports.join('|') === 'Bilan mensuel=/bilan|Rapports à imprimer=/rapport-mois', 'Rapports : liste déroulante dans la barre', liensRapports.join(' | '));
+  await page.click('[role=menuitem][href="/bilan"]');
+  await pause(900);
+  verifier(await page.evaluate(() => !!document.querySelector('nav[aria-label="Gestion du quotidien"]') && location.pathname === '/bilan'), 'Bilan mensuel : la barre reste affichée');
+  for (const [chemin, onglet] of [['/travaux', 'Travaux'], ['/depenses', 'Dépenses']]) {
+    await aller(chemin);
+    await pause(700);
+    const actif = await page.evaluate(() => document.querySelector('nav[aria-label="Gestion du quotidien"] [role=tab].text-forest-700')?.textContent.trim());
+    verifier(actif === onglet, `${onglet} : onglet de la barre actif (page aussi dans le menu latéral)`, String(actif));
   }
-  if (!contexte.bloc) throw new Error('aucun bloc avec 4 personnes actives');
-  contexte.noms = contexte.personnes.map((p) => `${p.prenom} ${p.nom}`);
-  ok('Données de référence', `${contexte.bloc.code} · ${contexte.noms.join(', ')}`);
-});
-const [CHEF, MEMBRE1, MEMBRE2, SEUL] = contexte.noms || [];
 
-// ------------------------------------------------------------------ Travaux
-await etape('Travaux : contrôles du formulaire', async () => {
-  await aller('/travaux');
-  await cliquerBouton('Nouveau travail', { dansDialogue: false });
+  // Liste des campements : essentiel et situation du mois sur chaque ligne
+  await aller('/campements');
+  await pause(1200);
+  const api5 = (await api('GET', '/campements-apercu/')).donnees;
+  const lignes = await page.evaluate(() => [...document.querySelectorAll('main table tbody tr')].map((x) => x.innerText.replace(/\s+/g, ' ')));
+  verifier(lignes.length === api5.campements.length && lignes.every((l) => /bloc/.test(l) && /FCFA/.test(l) && /plants/.test(l)),
+    'Campements : une ligne par campement (responsable, blocs, plants, montants du mois)', String(lignes.length));
+  const sud = api5.campements.find((c) => c.nom === 'Campement Sud');
+  verifier(lignes.some((l) => l.includes('Campement Sud') && l.includes(sud.responsable_nom)), 'Campements : le responsable de chaque campement est sur sa ligne', sud.responsable_nom);
+  await ecran('06_liste_campements');
+
+  // Fiche : statistiques, travaux du mois et résumé des mois passés
+  await page.evaluate(() => [...document.querySelectorAll('main table tbody tr')].find((x) => x.innerText.includes('Campement Sud')).click());
+  await page.waitForFunction(() => /\/campements\/\d+/.test(location.pathname), { timeout: 10000 });
+  await pause(1500);
+  let texte = await texteMain();
+  verifier(['Travaux et résumé', 'Mois passés', 'Reste à payer', 'Dépenses du mois', 'Terrain'].every((x) => texte.includes(x)), 'Fiche campement : statistiques, travaux et mois passés');
+  const resume = (await api('GET', `/campements-apercu/${sud.id}/`)).donnees;
+  verifier(resume.mois_passes.length >= 2 && resume.mois_passes.every((m) => m.periode < resume.campement.periode), 'API : mois passés (les mois sans activité sont absents)', String(resume.mois_passes.length));
+  const passe = resume.mois_passes[0];
+  const nbPasses = await page.evaluate(() => document.querySelectorAll('[data-testid=mois-passes] li button').length);
+  verifier(nbPasses === resume.mois_passes.length, 'Fiche : un bloc par mois passé avec ses dépenses', `${nbPasses}`);
+  await page.evaluate(() => document.querySelector('[data-testid=mois-passes] li button').click());
+  await pause(1500);
+  const [anneePasse, moisPasse] = passe.periode.split('-').map(Number);
+  const finPasse = `${passe.periode}-${String(new Date(anneePasse, moisPasse, 0).getDate()).padStart(2, '0')}`;
+  const travauxPasse = (await api('GET', `/travaux/?campement_id=${sud.id}&date_debut=${passe.periode}-01&date_fin=${finPasse}`)).donnees;
+  const lignesPasse = await page.evaluate(() => [...document.querySelectorAll('main table tbody tr')].filter((x) => x.offsetParent).length);
+  verifier(travauxPasse.length > 0 && lignesPasse === Math.min(travauxPasse.length, 10), 'Clic sur un mois passé : ses travaux s’affichent', `${lignesPasse} / ${travauxPasse.length}`);
+  await ecran('07_fiche_campement');
+  await page.evaluate(() => [...document.querySelectorAll('[role=tab]')].find((b) => b.textContent.includes('Paiements'))?.click());
+  await pause(900);
+  texte = await texteMain();
+  verifier(texte.includes('Imprimer le relevé') && !texte.includes('Payer '), 'Fiche campement : onglet Paiements (relevé), sans bouton Payer');
+
+  // Personnel : ajouter, modifier, supprimer
+  await aller('/personnel');
+  await pause(1200);
+  texte = await texteMain();
+  verifier(texte.includes('Responsable ·') && texte.includes('Superviseur'), 'Personnel : responsables de campement et compte de connexion');
+  await cliquerBouton('Nouvelle personne', { dansDialogue: false });
+  await pause(400);
+  await remplir('Prénom', 'Essai');
+  await remplir('Nom', 'Personnel E2E');
+  await remplir('Téléphone', '07 55 44 33 22');
   await cliquerBouton('Enregistrer', { exact: true });
-  const texte = await dialogueTexte();
-  verifier(texte.includes("L'activité est obligatoire") && texte.includes('Sélectionnez au moins une personne'), 'Travaux : champs obligatoires signalés');
+  await attendreReseau();
+  await pause(1200);
+  verifier((await texteMain()).includes('Essai Personnel E2E') && (await texteMain()).includes('Sans campement'), 'Personnel : nouvelle personne ajoutée (sans campement)');
+  await actionLigne('Essai Personnel E2E', 'Modifier');
+  await pause(500);
+  await remplir('Téléphone', '07 55 44 33 99');
+  await cliquerBouton('Enregistrer', { exact: true });
+  await attendreReseau();
+  await pause(1000);
+  verifier((await texteMain()).includes('07 55 44 33 99'), 'Personnel : téléphone modifié');
+  await actionLigne('Essai Personnel E2E', 'Supprimer');
+  await pause(400);
+  await cliquerBouton('Supprimer', { exact: true });
+  await attendreReseau();
+  await pause(1000);
+  verifier(!(await texteMain()).includes('Essai Personnel E2E'), 'Personnel : personne supprimée');
+
+  // Stock : un produit se crée sans campement
+  await aller('/stock');
+  await pause(900);
+  await cliquerBouton('Nouveau produit', { dansDialogue: false });
+  await pause(400);
+  const champsProduit = await page.evaluate(() => [...[...document.querySelectorAll('[role=dialog]')].pop().querySelectorAll('label')].map((l) => l.textContent.replace(/\*/g, '').trim()));
+  verifier(!champsProduit.some((l) => /Campement|Quantité de départ/.test(l)), 'Nouveau produit : ni campement ni quantité de départ', champsProduit.join(' | '));
   await cliquerBouton('Annuler', { exact: true });
 });
 
-await etape('Travaux : création avec équipe, chef et avance', async () => {
-  await cliquerBouton('Nouveau travail', { dansDialogue: false });
-  await choisir('Activité', 'OUVERTURES');
-  await choisir('Bloc', contexte.bloc.code);
-  await remplir('Date de fin', dansJours(5));
-  verifier((await valeurChamp('Unité')) === 'ha (hectare)', 'Travaux : unité par défaut = ha', await valeurChamp('Unité'));
-  await remplir('Quantité', '2');
-  await remplir('Prix unitaire (FCFA)', '50000');
-  for (const nom of [CHEF, MEMBRE1, MEMBRE2]) await cocherPersonne(nom);
-  await remplir("Nom de l'équipe", 'Équipe E2E Ouvertures');
-  await choisir("Chef d'équipe", CHEF);
-  await cliquerBouton('Oui', { exact: true });
-  await remplir("Montant de l'avance (FCFA)", '20000');
-  const texte = await dialogueTexte();
-  verifier(texte.includes('100 000 FCFA') && texte.includes('80 000 FCFA'), 'Travaux : montant total et reste après avance affichés');
-  await ecran('02_travail_formulaire_equipe');
-  await cliquerBouton('Enregistrer', { exact: true });
-  await attendreReseau();
-  verifier((await nbDialogues()) === 0, 'Travaux : formulaire fermé après enregistrement', (await toasts()).slice(0, 160));
-  const travaux = (await api('GET', `/travaux/?bloc_id=${contexte.bloc.id}`)).donnees;
-  const t = travaux.find((x) => x.equipe_nom === 'Équipe E2E Ouvertures');
-  if (!t) throw new Error('travail non retrouvé en base');
-  contexte.travail = t;
-  verifier(t.montant_total === 100000 && t.statut === 'EN_COURS', 'Base : montant 100 000 et statut En cours', `${t.montant_total} ${t.statut}`);
-  verifier(t.participants.length === 3 && t.participants.filter((p) => p.role === 'CHEF').length === 1 && t.responsable_nom === CHEF,
-    'Base : équipe de 3 avec chef', t.participants.map((p) => `${p.nom}:${p.role}`).join(', '));
-  const rem = (await api('GET', `/salaires/?travail_id=${t.id}`)).donnees;
-  verifier(rem.length === 1 && rem[0].montant_du === 100000 && rem[0].montant_paye === 20000 && rem[0].reste === 80000 && rem[0].statut === 'PARTIELLE',
-    'Base : une seule rémunération (100 000), avance 20 000 payée, reste 80 000', JSON.stringify(rem.map((r) => [r.montant_du, r.montant_paye, r.reste, r.statut])));
-  verifier(Object.keys(t.remuneration || {}).sort().join() === 'id,montant_du' && ['PLANIFIE', 'EN_COURS', 'TERMINE', 'ANNULE'].includes(t.statut),
-    'Travail : seul son statut opérationnel est exposé (aucun statut de paiement)', `${t.statut} ${Object.keys(t.remuneration || {}).join(',')}`);
-  verifier(t.avance && t.avance.montant === 20000 && /^PAY-/.test(t.avance.numero), 'Base : avance enregistrée comme paiement', t.avance?.numero);
-  const depenses = (await api('GET', '/depenses/')).donnees;
-  const dep = depenses.find((d) => d.origine?.reference === t.avance?.numero);
-  verifier(dep && dep.montant_total === 20000 && dep.origine.est_avance && dep.categorie === 'Salaires et rémunérations', 'Base : avance comptée dans les dépenses (catégorie salaires)', dep?.designation);
-  contexte.avance = t.avance;
+// Données de référence du test : le bloc C2 (Campement Central), sans saisie ce mois-ci dans les données de démonstration
+await etape('Données de référence', async () => {
+  const blocs = (await api('GET', '/blocs/')).donnees;
+  contexte = { bloc: blocs.find((b) => b.nom === 'Bloc C2' && b.actif) };
+  if (!contexte.bloc) throw new Error('bloc « Bloc C2 » introuvable (base de démonstration rechargée ?)');
+  ok('Données de référence', `${contexte.bloc.nom} · ${contexte.bloc.campement_nom}`);
 });
 
-await etape('Travaux : activité AUTRE avec une seule personne', async () => {
-  await cliquerBouton('Nouveau travail', { dansDialogue: false });
-  await choisir('Activité', 'AUTRE');
-  await remplir("Nom de l'activité", 'Trouaison E2E');
-  await choisir('Bloc', contexte.bloc.code);
-  await choisir('Unité', 'plantes');
-  await remplir('Quantité', '100');
-  await remplir('Prix unitaire (FCFA)', '150');
-  await cocherPersonne(SEUL);
-  const texte = await dialogueTexte();
-  verifier(texte.includes('est le responsable du travail'), 'Travaux : une seule personne = responsable');
-  await cliquerBouton('Enregistrer', { exact: true });
-  await attendreReseau();
-  const travaux = (await api('GET', `/travaux/?bloc_id=${contexte.bloc.id}`)).donnees;
-  const t = travaux.find((x) => x.activite === 'Trouaison E2E');
-  verifier(t && !t.equipe_nom && t.responsable_nom === SEUL && t.participants[0]?.role === 'RESPONSABLE' && t.unite === 'plantes' && t.remuneration?.montant_du === 15000,
-    'Base : travail AUTRE « Trouaison E2E », responsable seul, 15 000', t ? `${t.activite} ${t.unite} ${t.remuneration?.montant_du}` : 'absent');
-  contexte.travailSeul = t;
+// ------------------------------------------------------------------ Travaux
+// Saisie d'activité (refonte client, phase 2) : campement → blocs cochés → activité, unité, prix → quantité par bloc
+// Attend que la ligne du bloc soit affichée (les blocs se chargent après le choix de l'activité et de l'unité)
+const attendreBloc = (nom) => page.waitForFunction((nom) => [...document.querySelectorAll('[role=dialog]')].pop()
+  ?.querySelector(`[data-bloc="${nom}"] input[type=checkbox]`), { timeout: 8000 }, nom);
+const cocherBloc = async (nom) => {
+  await attendreBloc(nom); // les blocs se chargent après le choix de l'activité : on attend la ligne avant de cocher
+  await page.evaluate((nom) => {
+    const d = [...document.querySelectorAll('[role=dialog]')].pop();
+    d.querySelector(`[data-bloc="${nom}"] input[type=checkbox]`).click();
+  }, nom);
+};
+const quantiteBloc = async (nom, valeur) => {
+  // La ligne du bloc se charge après le choix de l'activité : on attend le champ (machine chargée) avant d'y écrire
+  await page.waitForFunction((nom) => [...document.querySelectorAll('[role=dialog]')].pop()?.querySelector(`input[aria-label="Quantité, ${nom}"]`), { timeout: 10000 }, nom);
+  await page.evaluate((nom, valeur) => {
+    const el = [...document.querySelectorAll('[role=dialog]')].pop().querySelector(`input[aria-label="Quantité, ${nom}"]`);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, valeur);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, nom, valeur);
+};
+const valeurQuantite = (nom) => page.evaluate((nom) => [...document.querySelectorAll('[role=dialog]')].pop()
+  .querySelector(`input[aria-label="Quantité, ${nom}"]`)?.value, nom);
+const boutonEnregistrerActif = () => page.evaluate(() => {
+  const b = [...[...document.querySelectorAll('[role=dialog]')].pop().querySelectorAll('button')].find((x) => x.textContent.trim() === 'Enregistrer');
+  return !!b && !b.disabled;
 });
 
-await etape('Travaux : modification (quantité, retrait d’un membre) et historique', async () => {
+await etape('Saisie d’activité : campement, blocs cochés, plafond et total', async () => {
   await aller('/travaux');
-  await actionLigne('Équipe E2E Ouvertures', 'Modifier');
-  await remplir('Quantité', '3');
-  await cocherPersonne(MEMBRE2); // décoche
-  await cliquerBouton('Enregistrer', { exact: true });
-  await attendreReseau();
-  const t = (await api('GET', `/travaux/${contexte.travail.id}/`)).donnees;
-  const salaireModifie = (await api('GET', `/salaires/?travail_id=${contexte.travail.id}`)).donnees;
-  verifier(t.montant_total === 150000 && t.participants.length === 2 && salaireModifie.length === 1 && salaireModifie[0].reste === 130000,
-    'Base : montant 150 000, 2 personnes, une seule rémunération, reste 130 000', `${t.montant_total} ${t.participants.length} ${salaireModifie.map((x) => x.reste)}`);
-  const historique = (await api('GET', `/travaux/${contexte.travail.id}/historique/`)).donnees;
-  verifier(historique.length === 3 && historique.filter((h) => h.date_retrait).length === 1, 'Base : historique de l’équipe conservé (retrait daté)',
-    historique.map((h) => `${h.nom}${h.date_retrait ? ' (retiré)' : ''}`).join(', '));
-  await page.evaluate((id) => {
-    const tr = [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes('Équipe E2E Ouvertures'));
-    tr.click();
-  });
-  await pause(800);
-  const fiche = await dialogueTexte();
-  verifier(fiche.includes("Historique de l'équipe") && fiche.includes(MEMBRE2), 'Fiche travail : historique visible');
-  await ecran('03_travail_fiche');
-  await cliquerBouton('Fermer', { exact: true });
-});
-
-// ------------------------------------------------------------------ Salaires
-let kpiAvant = null;
-const lireKpi = () => page.evaluate(() => [...document.querySelectorAll('.card')].slice(0, 3).map((c) => c.innerText.replace(/\s+/g, ' ').toLowerCase()));
-await etape('Salaires : KPI et paiement d’équipe via le chef', async () => {
-  await aller('/salaires');
-  kpiAvant = await lireKpi();
-  verifier(kpiAvant.some((t) => t.includes('total dû')) && kpiAvant.some((t) => t.includes('total payé')) && kpiAvant.some((t) => t.includes('reste à payer')),
-    'Salaires : 3 indicateurs (dû, payé, reste)', kpiAvant.join(' / '));
-  await ecran('04_salaires');
-  const debord = await debordementTableaux();
-  verifier(debord.every((x) => x <= 1), 'Salaires : tableau sans débordement à 1440 px', debord.join(','));
-  await actionLigne('Équipe E2E Ouvertures', 'Payer');
-  await pause(500);
-  verifier((await valeurChamp('Montant (FCFA)')) === '130000', 'Payer : montant pré-rempli = reste', await valeurChamp('Montant (FCFA)'));
-  const benef = await valeurChamp('Bénéficiaire');
-  verifier(benef && benef.startsWith(CHEF), 'Payer : bénéficiaire par défaut = chef', benef);
-  const texte = await dialogueTexte();
-  verifier(texte.includes("Payé via le chef d'équipe") && texte.includes('Équipe E2E Ouvertures') && texte.includes('OUVERTURES'), 'Payer : récapitulatif et mention « Payé via le chef d’équipe »');
-  await ecran('05_payer_modal');
-  await cliquerBouton('Payer 130', {});
-  await attendreReseau();
-  const recu = await dialogueTexte();
-  verifier(recu.includes('Paiement enregistré') && recu.includes("Paiement effectué via le chef d'équipe"), 'Reçu : confirmation avec « Paiement effectué via le chef d’équipe »');
-  await ecran('06_recu_modal');
-  await cliquerBouton('PDF', { exact: true });
-  const fichier = await attendreFichier('Recu_PAY-');
-  verifier(!!fichier, 'Reçu PDF téléchargé', fichier || 'aucun fichier');
-  await cliquerBouton('Terminer', { exact: true });
-  const s = (await api('GET', `/salaires/?travail_id=${contexte.travail.id}`)).donnees[0];
-  verifier(s.statut === 'PAYEE' && s.reste === 0, 'Base : rémunération Payé, reste 0', `${s.statut} ${s.reste}`);
-  const membre = s.participants.find((p) => p.nom === MEMBRE1);
-  verifier(membre && /Payé via le chef d'équipe/.test(membre.paye_via_libelle || ''), 'Base : membre marqué « Payé via le chef d’équipe »', membre?.paye_via_libelle);
-  const kpiApres = await lireKpi();
-  verifier(kpiApres.join() !== kpiAvant.join(), 'Salaires : indicateurs mis à jour après paiement', kpiApres.join(' / '));
-});
-
-await etape('Salaires : nouvelle rémunération manuelle', async () => {
-  await cliquerBouton('Nouvelle rémunération', { dansDialogue: false });
-  await choisir('Personne', SEUL);
-  await remplir('Montant brut (FCFA)', '30000');
-  await cliquerBouton('Enregistrer', { exact: true });
-  await attendreReseau();
-  verifier((await toasts()).includes('Rémunération de'), 'Rémunération manuelle enregistrée', (await toasts()).slice(0, 120));
-});
-
-await etape('Salaires : Nouveau paiement (liste, recherche, Payer partiel, référence, observation)', async () => {
-  await fermerToasts();
-  await cliquerBouton('Nouveau paiement', { dansDialogue: false });
-  await pause(600);
-  const texte = await dialogueTexte();
-  verifier(/Personne/.test(texte) && /Période/.test(texte) && /Rémunération/.test(texte) && /Déjà payé/.test(texte) && /Reste/.test(texte) && texte.includes('Payer'),
-    'Nouveau paiement : liste directe (personne, période, montant, déjà payé, reste, Payer)');
-  const attendues = (await api('GET', '/salaires/')).donnees.filter((x) => x.reste > 0 && x.statut !== 'ANNULEE');
-  const affichees = await page.evaluate(() => document.querySelectorAll('[role=dialog] li[data-remuneration]').length);
-  verifier(affichees === attendues.length && affichees > 0 && !texte.includes('Équipe E2E Ouvertures'),
-    'Nouveau paiement : seulement les rémunérations au solde positif', `${affichees} affichées / ${attendues.length} attendues`);
-  await ecran('07_nouveau_paiement');
-  await regler('[role=dialog] input[type=search]', SEUL.split(' ')[0]);
-  await pause(900); // délai de frappe (300 ms) + réponse du serveur
-  await attendreReseau();
-  const filtrees = await page.evaluate(() => [...document.querySelectorAll('[role=dialog] li[data-remuneration]')].map((li) => li.innerText));
-  verifier(filtrees.length >= 2 && filtrees.length < affichees && filtrees.every((t) => t.includes(SEUL.split(' ')[1]) || true), 'Nouveau paiement : la recherche réduit la liste', `${filtrees.length}/${affichees}`);
-  // Payer (partiellement) la rémunération du travail « Trouaison E2E » : 10 000 sur 15 000
-  await page.evaluate(() => {
-    const li = [...document.querySelectorAll('[role=dialog] li[data-remuneration]')].find((x) => x.innerText.includes('Trouaison E2E'));
-    [...li.querySelectorAll('button')].find((b) => b.offsetParent && b.textContent.includes('Payer')).click();
-  });
-  await pause(700);
-  verifier((await valeurChamp('Montant (FCFA)')) === '15000', 'Payer : montant proposé = reste (15 000)', await valeurChamp('Montant (FCFA)'));
-  await remplir('Montant (FCFA)', '10000');
-  await remplir('Référence', 'REF-E2E-1');
-  await remplir('Observation', 'Acompte E2E sur le chantier');
-  await cliquerBouton('Payer 10', {});
-  await attendreReseau();
-  contexte.salaireTrouaison = (await api('GET', `/salaires/?travail_id=${contexte.travailSeul.id}`)).donnees[0];
-  const paiementsT = (await api('GET', `/paiements-salaire/?salaire_id=${contexte.salaireTrouaison.id}`)).donnees;
-  verifier(paiementsT.length === 1 && paiementsT[0].reference === 'REF-E2E-1' && paiementsT[0].observation === 'Acompte E2E sur le chantier' && paiementsT[0].montant === 10000,
-    'Base : paiement partiel avec référence et observation enregistrés', JSON.stringify(paiementsT.map((p) => [p.numero, p.montant, p.reference, p.observation])));
-  verifier(paiementsT[0].reste_apres === 5000 && paiementsT[0].total_paye === 10000 && paiementsT[0].montant_du === 15000, 'API : situation après paiement (payé 10 000, reste 5 000)',
-    `${paiementsT[0].total_paye} ${paiementsT[0].reste_apres}`);
-  contexte.paiementT = paiementsT[0];
-  // Reçu : confirmation puis Aperçu du reçu et Imprimer le reçu (actions distinctes)
-  const confirmation = await dialogueTexte();
-  verifier(confirmation.includes('Paiement enregistré') && confirmation.includes('Aperçu du reçu') && confirmation.includes('Imprimer le reçu'),
-    'Reçu : « Aperçu du reçu » et « Imprimer le reçu » proposés après le paiement');
-  await cliquerBouton('Aperçu du reçu', {});
-  await pause(500);
-  const apercu = await dialogueTexte();
-  verifier(apercu.includes('ALLAKRO') && apercu.includes(contexte.paiementT.numero) && apercu.includes(SEUL)
-    && apercu.includes('REF-E2E-1') && apercu.includes('Acompte E2E sur le chantier') && apercu.includes('5 000 FCFA') && apercu.includes('Reste à payer'),
-    'Aperçu du reçu : nom de l’application, n° de reçu, bénéficiaire, référence, observation, montant restant', apercu.slice(0, 160).replace(/\n/g, ' | '));
-  await ecran('08_apercu_recu');
-  await page.evaluate(() => { window.__impressions = 0; window.print = () => { window.__impressions += 1; }; });
-  await cliquerBouton('Imprimer le reçu', {});
-  await pause(500);
-  const impression = await page.evaluate(() => ({ appels: window.__impressions, recu: document.querySelector('#zone-impression .recu')?.innerText || '' }));
-  verifier(impression.appels === 1 && impression.recu.includes('REF-E2E-1') && impression.recu.includes('Acompte E2E sur le chantier'), 'Impression : la boîte d’impression s’ouvre avec le reçu complet', `${impression.appels}`);
-  await page.emulateMediaType('print');
+  await cliquerBouton('Nouvelle saisie', { dansDialogue: false });
   await pause(300);
-  const visibles = await page.evaluate(() => [...document.body.children].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.id || e.tagName));
-  verifier(visibles.length === 1 && visibles[0] === 'zone-impression', 'Impression : seul le reçu est imprimé (ni menu, ni boutons, ni fenêtres)', visibles.join(','));
-  const pdf = await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true });
-  const { writeFileSync } = await import('node:fs');
-  writeFileSync(join(ECRANS, '09_recu_impression.pdf'), pdf);
-  verifier(pdf.length > 5000 && (Buffer.from(pdf).toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length === 1, 'Impression : une seule page A4', `${pdf.length} octets`);
-  await page.emulateMediaType('screen');
-  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
-  await cliquerBouton('Fermer', { exact: true });
-  await cliquerBouton('Terminer', { exact: true });
-
-  // Au-delà du solde : refusé ; puis solde réglé
-  await cliquerBouton('Nouveau paiement', { dansDialogue: false });
-  await pause(500);
-  await attendreReseau();
-  await page.evaluate(() => {
-    const li = [...document.querySelectorAll('[role=dialog] li[data-remuneration]')].find((x) => x.innerText.includes('Trouaison E2E'));
-    [...li.querySelectorAll('button')].find((b) => b.offsetParent && b.textContent.includes('Payer')).click();
+  let texte = await dialogueTexte();
+  verifier(!texte.includes(contexte.bloc.nom) && !texte.includes('Le plafond suit') && !(await boutonEnregistrerActif()),
+    'Saisie vide au départ (sans texte d’aide) : aucun bloc avant le choix du campement, Enregistrer inactif');
+  await choisir('Campement', contexte.bloc.campement_nom);
+  await choisir('Activité', 'RABATAGE');
+  await pause(900);
+  texte = await dialogueTexte();
+  const plants = contexte.bloc.nombre_plantes;
+  verifier(texte.includes(contexte.bloc.nom) && texte.includes('À compléter') && texte.includes('au moins un bloc'),
+    'Campement choisi : ses blocs apparaissent, aucun coché ; ce qui manque est signalé tout de suite');
+  await cocherBloc(contexte.bloc.nom);
+  await pause(300);
+  verifier(Number(await valeurQuantite(contexte.bloc.nom)) === plants, 'Bloc coché : quantité proposée = plants restants du bloc', await valeurQuantite(contexte.bloc.nom));
+  await quantiteBloc(contexte.bloc.nom, String(plants + 1));
+  await pause(300);
+  texte = await dialogueTexte();
+  verifier(texte.includes(`Plants dépassés : ${(plants + 1).toLocaleString('fr-FR').replace(/\s/g, ' ')}`) && !(await boutonEnregistrerActif()),
+    'Plafond en plants : message explicite, enregistrement bloqué', texte.slice(texte.indexOf('Plants dépassés'), texte.indexOf('Plants dépassés') + 110));
+  // Une activité = une seule unité, modifiable (18 nov. 2026) : RABATAGE propose la sienne ; en choisir une autre la change
+  const uniteActive = await page.evaluate(() => {
+    const l = [...[...document.querySelectorAll('[role=dialog]')].pop().querySelectorAll('label')].find((x) => x.textContent.replace('*', '').trim() === 'Unité');
+    return !document.getElementById(l.htmlFor).disabled;
   });
-  await pause(700);
-  verifier((await valeurChamp('Montant (FCFA)')) === '5000', 'Payer : après un paiement partiel, montant proposé = nouveau reste (5 000)', await valeurChamp('Montant (FCFA)'));
-  await remplir('Montant (FCFA)', '5001');
-  await cliquerBouton('Payer', {});
-  verifier((await dialogueTexte()).includes('Dépasse le reste à payer'), 'Payer : montant supérieur au solde refusé');
-  await remplir('Montant (FCFA)', '5000');
-  await cliquerBouton('Payer 5', {});
+  verifier(uniteActive && (await valeurChamp('Unité')) === 'Plants', 'Activité connue : son unité est proposée, modifiable');
+  await choisir('Unité', 'kg');
+  await pause(900);
+  verifier((await dialogueTexte()).includes("L'activité passera en kg"), 'Autre unité choisie : « L’activité passera en kg »');
+  await choisir('Unité', 'Plants');
+  await pause(900);
+  // Activité en hectares (OUVERTURES) : plafond = superficie du bloc
+  await remplir('Activité', 'OUVERTURES');
+  await pause(1200);
+  if (!(await valeurQuantite(contexte.bloc.nom))) await cocherBloc(contexte.bloc.nom);
+  await pause(300);
+  verifier(Number(await valeurQuantite(contexte.bloc.nom)) === Number(contexte.bloc.superficie), 'Activité en hectares : quantité = superficie restante', await valeurQuantite(contexte.bloc.nom));
+  await quantiteBloc(contexte.bloc.nom, String(Number(contexte.bloc.superficie) + 5));
+  await pause(300);
+  texte = await dialogueTexte();
+  verifier(texte.includes('Superficie dépassée') && texte.includes(`qui n'en compte que ${Number(contexte.bloc.superficie).toLocaleString('fr-FR')} ha`),
+    'Plafond en hectares : message explicite', texte.slice(texte.indexOf('Superficie dépassée'), texte.indexOf('Superficie dépassée') + 110));
+  await remplir('Activité', 'RABATAGE');
+  await pause(1200);
+  if (!(await valeurQuantite(contexte.bloc.nom))) await cocherBloc(contexte.bloc.nom);
+  await quantiteBloc(contexte.bloc.nom, '1000');
+  await remplir('Prix (FCFA / plant)', '20');
+  await pause(300);
+  texte = await dialogueTexte();
+  verifier(texte.includes('20 000 FCFA') && texte.includes('Total : 20 000 FCFA (1 bloc)') && (await boutonEnregistrerActif()),
+    'Montant = quantité × prix (1 000 × 20) et total du campement', texte.match(/Total :[^)]*\)/)?.[0]);
+  // Paiement : la saisie est toujours payée en totalité (l'option d'avance est retirée le 21 nov. 2026)
+  verifier(/Statut : Payée \(20.000.FCFA\)/.test(await dialogueTexte()) && !(await dialogueTexte()).includes('avance'),
+    'Saisie payée en totalité, sans option d’avance', (await dialogueTexte()).match(/Statut[^\n]*/)?.[0]);
+  await ecran('02_saisie_activite');
+  await cliquerBouton('Enregistrer', { exact: true });
   await attendreReseau();
-  await cliquerBouton('Terminer', { exact: true });
-  const solde = (await api('GET', `/salaires/${contexte.salaireTrouaison.id}/`)).donnees;
-  verifier(solde.statut === 'PAYEE' && solde.reste === 0, 'Base : rémunération soldée en deux paiements', `${solde.statut} ${solde.reste}`);
-  // La rémunération manuelle (30 000) se règle depuis la même liste
-  await cliquerBouton('Nouveau paiement', { dansDialogue: false });
-  await pause(500);
-  const manuelleId = (await api('GET', `/salaires/?personne_id=${contexte.personnes[3].id}`)).donnees.find((x) => x.origine === 'MANUELLE' && x.montant_du === 30000 && x.reste > 0)?.id;
-  await page.evaluate((id) => {
-    const li = document.querySelector(`[role=dialog] li[data-remuneration="${id}"]`);
-    [...li.querySelectorAll('button')].find((b) => b.offsetParent && b.textContent.includes('Payer')).click();
-  }, String(manuelleId));
-  await pause(700);
-  await cliquerBouton('Payer 30', {});
+  await pause(600);
+  verifier((await nbDialogues()) === 0, 'Saisie enregistrée, fenêtre fermée', (await toasts()).slice(0, 160));
+  const travaux = (await api('GET', `/travaux/?bloc_id=${contexte.bloc.id}`)).donnees;
+  const t = travaux.find((x) => x.activite === 'RABATAGE' && x.unite === 'plantes');
+  verifier(t && t.quantite === 1000 && t.prix_unitaire === 20 && t.montant_total === 20000 && !t.responsable_id && !t.remuneration,
+    'Base : saisie de 1 000 plants à 20 F = 20 000, sans personne ni rémunération', t ? `${t.quantite} ${t.prix_unitaire} ${t.montant_total}` : 'absente');
+  contexte.saisie = t;
+  verifier(t?.paiement_statut === 'PAYEE', 'Base : saisie payée, statut « Payée »', t?.paiement_statut);
+  // Même activité ce mois-ci : le reste diminue, l'unité est imposée
+  await cliquerBouton('Nouvelle saisie', { dansDialogue: false });
+  await choisir('Campement', contexte.bloc.campement_nom);
+  await choisir('Activité', 'RABATAGE');
+  await pause(900);
+  texte = await dialogueTexte();
+  verifier(texte.includes(`${(plants - 1000).toLocaleString('fr-FR').replace(/\s/g, ' ')} plants`), 'Reste à traiter diminué de la saisie précédente');
+  verifier(await valeurChamp('Prix (FCFA / plant)') === '20', 'Dernier prix de l’activité proposé (20 F), modifiable', await valeurChamp('Prix (FCFA / plant)'));
+  verifier(await valeurChamp('Unité') !== null, 'Même activité : unité toujours imposée (plants)');
+  await cliquerBouton('Annuler', { exact: true });
+  // Modification d'une saisie : sa propre quantité ne compte pas dans le plafond
+  await actionLigne('RABATAGE', 'Modifier');
+  await pause(900);
+  verifier((await dialogueTexte()).includes('Modifier la saisie'), 'Modifier une saisie ouvre la fenêtre de saisie');
+  await quantiteBloc(contexte.bloc.nom, String(plants));
+  await pause(300);
+  await cliquerBouton('Enregistrer', { exact: true });
   await attendreReseau();
-  await cliquerBouton('Terminer', { exact: true });
-  const paiementsSeul = (await api('GET', `/paiements-salaire/?personne_id=${contexte.personnes[3].id}`)).donnees;
-  contexte.paiementsLot = paiementsSeul.filter((p) => p.montant === 30000);
-  verifier(contexte.paiementsLot.length === 1, 'Base : rémunération manuelle de 30 000 payée depuis la liste', paiementsSeul.map((p) => `${p.numero}:${p.montant}`).join(', '));
-  const dep = (await api('GET', '/depenses/')).donnees.filter((d) => d.origine?.reference === contexte.paiementT.numero);
-  verifier(dep.length === 1 && dep[0].montant_total === 10000, 'Base : une seule dépense pour le paiement partiel', String(dep.length));
+  await pause(600);
+  const modifiee = (await api('GET', `/travaux/${contexte.saisie.id}/`)).donnees;
+  verifier(modifiee.quantite === plants && modifiee.montant_total === plants * 20, 'Saisie modifiée jusqu’au total du bloc (elle ne se compte pas elle-même)', `${modifiee.quantite} ${modifiee.montant_total}`);
 });
 
-await etape('Salaires : annuler / rétablir / supprimer une rémunération manuelle', async () => {
-  await cliquerBouton('Nouvelle rémunération', { dansDialogue: false });
-  await choisir('Personne', SEUL);
-  await remplir('Mois', moisPrecedent());
-  await remplir('Libellé', 'Prime E2E');
-  await remplir('Montant brut (FCFA)', '10000');
+await etape('Bilan mensuel : état du campement, paiement partiel, reçu et annulation', async () => {
+  const campementId = contexte.bloc.campement_id;
+  // Un travail resté dû (comme une ancienne saisie, enregistrée par l'API sans paiement) : le Bilan permet de le payer
+  const dette = await api('POST', '/travaux/', { activite: 'DEFRICHAGE', bloc_id: contexte.bloc.id, date_travail: aujourdhui(),
+    unite: 'jours', quantite: 1, prix_unitaire: 30000 });
+  verifier(dette.statut === 201, 'Travail dû créé pour l’essai (30 000)', String(dette.statut));
+  const du = contexte.bloc.nombre_plantes * 20 + 30000;  // la saisie de l'étape précédente (plants × 20 F) et ce travail
+  const etatApi = async () => (await api('GET', `/etat-campements/?campement_id=${campementId}`)).donnees.campements[0];
+  const avant = await etatApi();
+  const reste = avant.reste;
+  verifier(avant.du_mois === du && avant.paiements.every((p) => !('est_avance' in p)) && reste >= 30000,
+    'API : dû du mois = saisies du campement ; seul le travail non payé reste dû', `${avant.du_mois} / ${avant.paye_mois} / ${avant.reste}`);
+  await aller('/bilan');
+  await choisirFiltre(['Campement'], contexte.bloc.campement_nom);
+  await pause(1200);
+  let texte = await texteMain();
+  verifier(texte.includes(`État du ${contexte.bloc.campement_nom}`) && texte.includes('Reste des mois précédents'), 'Bilan : état du campement en tête (quatre chiffres)');
+  const ligne = await page.evaluate(() => [...document.querySelectorAll('[data-testid=etat-campements] tbody tr')].map((tr) => tr.innerText.replace(/\s+/g, ' ')));
+  verifier(ligne.some((l) => l.includes(contexte.bloc.nom) && l.includes('RABATAGE') && l.includes('20 F')), 'Tableau : bloc, activité, quantité × prix', ligne[0]);
+  verifier(texte.includes('coût par bloc') && texte.includes('coût par activité'), 'Graphiques du campement affichés');
+  await ecran('04_bilan_etat_campement');
+  // Plus de bouton « Payer » (21 nov. 2026) : un ancien reste dû se règle encore par l'API (reçu, annulation)
+  verifier(!/Payer /.test(texte), 'Bilan : plus de bouton « Payer »');
+  const trop = await api('POST', '/paiements-campement/', { campement_id: campementId, montant: reste + 1, date: aujourdhui(), type_paiement: 'ESPECES' });
+  verifier(trop.statut === 400 && JSON.stringify(trop.donnees).includes('dépasse le reste à payer'), 'Paiement supérieur au reste : refusé');
+  await api('POST', '/paiements-campement/', { campement_id: campementId, montant: 10000, date: aujourdhui(), type_paiement: 'ESPECES', reference: 'E2E caisse' });
+  await page.reload();
+  await pause(1500);
+  await choisirFiltre(['Campement'], contexte.bloc.campement_nom);
+  await pause(1200);
+  const apres = await etatApi();
+  verifier(apres.paye_mois === avant.paye_mois + 10000 && apres.reste === reste - 10000 && apres.paiements[0]?.beneficiaire_nom,
+    'Paiement partiel : payé 10 000, reste diminué, versé au responsable', `${apres.paye_mois} ${apres.reste} ${apres.paiements[0]?.beneficiaire_nom}`);
+  const paiement = apres.paiements[0];
+  const dep = (await api('GET', '/depenses/')).donnees.find((d) => d.numero_justificatif === paiement.numero);
+  const travaux = (await api('GET', '/depenses/')).donnees.filter((d) => d.origine?.type === 'TRAVAIL' && d.campement_id === campementId);
+  verifier(!dep && travaux.some((d) => d.statut !== 'A_PAYER'), 'Le paiement ne crée pas de dépense ; il règle les travaux (statut Avance ou Payée)',
+    travaux.map((d) => d.statut).join(','));
+  const recu = await page.evaluate(async (id) => (await fetch(`/api/v1/paiements-campement/${id}/recu/`)).headers.get('content-type'), paiement.id);
+  verifier(recu === 'application/pdf', 'Reçu PDF du paiement', recu);
+  texte = await texteMain();
+  verifier(!texte.includes(paiement.numero) && texte.includes('10 000') && texte.includes('E2E caisse'), 'Paiements du mois : le paiement est listé (sans numéro)');
+  // Le paiement « E2E caisse » (et non le premier de la liste : l'ordre dépend des autres paiements du jour)
+  await page.evaluate(() => [...document.querySelectorAll('main ul li')].find((l) => l.innerText.includes('E2E caisse'))
+    ?.querySelector('button:last-of-type')?.click());
+  await pause(400);
+  await cliquerBouton('Annuler le paiement', { exact: true });
+  await attendreReseau();
+  await pause(900);
+  const annule = await etatApi();
+  verifier(annule.paye_mois === avant.paye_mois && annule.reste === reste, 'Paiement annulé : le reste remonte', `${annule.paye_mois} ${annule.reste}`);
+  verifier(!(await api('GET', '/depenses/')).donnees.some((d) => d.numero_justificatif === paiement.numero), 'Sa dépense a disparu');
+  verifier((await texteMain()).includes('Paiements annulés ce mois-ci'), 'Le paiement annulé reste visible (réactivable)');
+});
+
+await etape('Compte du campement : situation mois par mois, paiements, relevé PDF', async () => {
+  const campementId = contexte.bloc.campement_id;
+  const compte = (await api('GET', `/compte-campement/${campementId}/`)).donnees;
+  const etat = (await api('GET', `/etat-campements/?campement_id=${campementId}`)).donnees.campements[0];
+  verifier(compte.totaux.reste === etat.reste && compte.mois[0].reste === etat.reste, 'Compte : même reste que le Bilan mensuel', `${compte.totaux.reste} / ${etat.reste}`);
+  const tableau = (await api('GET', '/tableau-de-bord/')).donnees.kpis;
+  const tous = (await api('GET', '/etat-campements/')).donnees.totaux;
+  verifier(tableau.resteAPayer === tous.reste, 'Tableau de bord : même reste à payer que le Bilan (mois précédents compris)', `${tableau.resteAPayer} / ${tous.reste}`);
+  await aller(`/campements/${campementId}`);
+  await pause(900);
+  // Onglet « Paiements » (compte du campement : situation mois par mois, paiements, relevé)
+  await page.evaluate(() => [...document.querySelectorAll('[role=tab]')].find((b) => b.textContent.includes('Paiements'))?.click());
+  await pause(900);
+  const texte = await texteMain();
+  verifier(texte.includes('Situation mois par mois') && texte.includes('Reste à payer') && texte.includes('Imprimer le relevé'),
+    'Fiche du campement : onglet Paiements (situation, reste, relevé)');
+  const codeCampement = (await api('GET', `/campements/${campementId}/`)).donnees.code;
+  verifier(!texte.includes(`${codeCampement} — `), 'Fiche du campement : titre sans code', codeCampement);
+  verifier(!texte.includes(`Payer ${contexte.bloc.campement_nom}`), 'Fiche du campement : plus de bouton Payer');
+  const lignesPaiements = await page.evaluate(() => document.querySelectorAll('[data-testid=compte-paiements] li').length);
+  verifier(lignesPaiements === compte.paiements.length, 'Fiche du campement : tous les paiements (annulés compris)', `${lignesPaiements}`);
+  const releve = await page.evaluate(async (id) => {
+    const r = await fetch(`/api/v1/compte-campement/${id}/releve/`);
+    return `${r.status} ${r.headers.get('content-type')}`;
+  }, campementId);
+  verifier(releve === '200 application/pdf', 'Relevé de situation PDF', releve);
+  // Fiche des travaux à remettre au responsable (19 nov. 2026) : depuis la fiche du campement
+  verifier(texte.includes('Fiche des travaux'), 'Fiche du campement : bouton « Fiche des travaux »');
+  const fiche = await page.evaluate(async (id) => {
+    const r = await fetch(`/api/v1/fiche-travaux/?campement_id=${id}`);
+    return `${r.status} ${r.headers.get('content-type')}`;
+  }, campementId);
+  verifier(fiche === '200 application/pdf', 'Fiche des travaux vierge (PDF) pour le responsable', fiche);
+  await aller(`/rapport-mois?onglet=fiche&campement=${campementId}`);
+  await pause(900);
+  const ficheTexte = await texteMain();
+  verifier(ficheTexte.includes('Fiche des travaux à remplir') && ficheTexte.includes('Imprimer la fiche (PDF)') && !ficheTexte.includes('Lignes à remplir'),
+    'Documents à imprimer : carte « Fiche des travaux » (campement du lien présélectionné)');
+  verifier(ficheTexte.includes(contexte.bloc.campement_nom), 'Documents à imprimer : le campement du lien est présélectionné', contexte.bloc.campement_nom);
+  await ecran('05_compte_campement');
+});
+
+await etape('Saisie payée en totalité, activité « Autre », mois passé ; tableau sans sous-totaux', async () => {
+  const campementId = contexte.bloc.campement_id;
+  const etatApi = async () => (await api('GET', `/etat-campements/?campement_id=${campementId}`)).donnees.campements[0];
+  const apres = await etatApi();
+  await aller('/travaux');
+  // Payée en totalité à l'enregistrement, le reste du campement ne bouge pas
+  await cliquerBouton('Nouvelle saisie', { dansDialogue: false });
+  await choisir('Campement', contexte.bloc.campement_nom);
+  await choisir('Activité', 'PLANTING');
+  await pause(900);
+  await cocherBloc(contexte.bloc.nom);
+  await pause(300);
+  await quantiteBloc(contexte.bloc.nom, '100');
+  await remplir('Prix (FCFA / plant)', '50');
+  await pause(300);
   await cliquerBouton('Enregistrer', { exact: true });
   await attendreReseau();
   await pause(900);
-  await actionLigne('Prime E2E', 'Annuler la rémunération');
-  await cliquerBouton('Annuler la rémunération', { exact: true });
-  await attendreReseau();
-  await page.waitForFunction(() => document.body.innerText.includes('Rémunération annulée'), { timeout: 8000 }).catch(() => undefined);
-  await pause(600);
-  let s = (await api('GET', `/salaires/?personne_id=${contexte.personnes[3].id}`)).donnees.find((x) => x.libelle === 'Prime E2E');
-  verifier(s?.statut === 'ANNULEE' && s.reste === 0, 'Rémunération annulée (exclue du reste à payer)', s?.statut);
-  await actionLigne('Prime E2E', 'Rétablir la rémunération');
-  await attendreReseau();
-  await page.waitForFunction(() => document.body.innerText.includes('Rémunération rétablie'), { timeout: 8000 }).catch(() => undefined);
-  await pause(600);
-  s = (await api('GET', `/salaires/?personne_id=${contexte.personnes[3].id}`)).donnees.find((x) => x.libelle === 'Prime E2E');
-  verifier(s?.statut === 'NON_PAYEE', 'Rémunération rétablie (À payer)', s?.statut);
-  await actionLigne('Prime E2E', 'Supprimer');
-  await cliquerBouton('Supprimer', { exact: true });
-  await attendreReseau();
-  s = (await api('GET', `/salaires/?personne_id=${contexte.personnes[3].id}`)).donnees.find((x) => x.libelle === 'Prime E2E');
-  verifier(!s, 'Rémunération manuelle supprimée');
-});
+  const payee = await etatApi();
+  const paiementSaisie = payee.paiements.find((p) => p.reference === 'Payé à la saisie' && p.montant === 5000);
+  verifier(paiementSaisie && payee.du_mois === apres.du_mois + 5000 && payee.reste === apres.reste,
+    'Saisie payée en totalité (paiement de 5 000 au responsable), reste inchangé', `${payee.reste}/${apres.reste}`);
+  const derniere = (await api('GET', `/travaux/?bloc_id=${contexte.bloc.id}`)).donnees.find((x) => x.activite === 'PLANTING' && x.paiement_statut === 'PAYEE');
+  verifier(derniere, 'Base : la saisie a le statut « Payée »');
+  const dep = (await api('GET', '/depenses/')).donnees.find((d) => d.origine?.type === 'TRAVAIL' && d.origine.id === derniere?.id);
+  verifier(dep?.statut === 'PAYEE', 'Sa dépense est « Payée »', dep?.statut);
+  verifier((await texteMain()).includes('Payée') && !(await texteMain()).includes('Avance'), 'Liste des travaux : statut « Payée », plus d’« Avance »');
 
-await etape('Salaires : historique des paiements (modifier, supprimer)', async () => {
-  await cliquerBouton('Paiements effectués', { dansDialogue: false });
-  await pause(500);
-  const cible = contexte.paiementsLot.find((p) => p.montant === 30000);
-  await actionLigne(cible.numero, 'Modifier');
-  await attendreReseau(); // le paiement complet et sa rémunération sont lus sur le serveur
-  await pause(500);
-  await remplir('Référence', 'REF-E2E');
+  // Activité « Autre » (21 nov. 2026) : proposée dans la liste, avec un champ pour préciser
+  await cliquerBouton('Nouvelle saisie', { dansDialogue: false });
+  await choisir('Campement', contexte.bloc.campement_nom);
+  await remplir('Activité', 'AUTRE');
+  await pause(600);
+  verifier((await dialogueTexte()).includes("Préciser l'activité") && (await dialogueTexte()).includes("le nom de l'activité (Autre)"),
+    '« Autre » : champ « Préciser l’activité », demandé tout de suite');
+  await remplir("Préciser l'activité", 'Trouaison E2E');
+  await choisir('Unité', 'Jours');
+  await attendreBloc(contexte.bloc.nom);
+  await cocherBloc(contexte.bloc.nom);
+  await pause(300);
+  await quantiteBloc(contexte.bloc.nom, '3');
+  await remplir('Prix (FCFA / jour)', '2500');
+  await pause(300);
+  await ecran('05_saisie_autre');
   await cliquerBouton('Enregistrer', { exact: true });
   await attendreReseau();
-  const p = (await api('GET', `/paiements-salaire/${cible.id}/`)).donnees;
-  verifier(p.reference === 'REF-E2E', 'Paiement modifié (référence)', p.reference);
-  await actionLigne(cible.numero, 'Supprimer');
-  await cliquerBouton('Supprimer', { exact: true });
+  await pause(900);
+  const autre = (await api('GET', `/travaux/?bloc_id=${contexte.bloc.id}`)).donnees.find((x) => x.activite === 'Trouaison E2E');
+  verifier(autre && autre.precision_requise && autre.montant_total === 7500 && autre.paiement_statut === 'PAYEE',
+    'Base : saisie « Autre » précisée (Trouaison E2E, 3 × 2 500), payée', autre ? `${autre.activite} ${autre.montant_total}` : 'absente');
+
+  // Mois passé (21 nov. 2026) : la saisie s'enregistre sur ce mois et la liste passe à ce mois-là
+  const d = new Date();
+  const passe = new Date(d.getFullYear(), d.getMonth() - 1, 12);
+  const datePasse = `${passe.getFullYear()}-${String(passe.getMonth() + 1).padStart(2, '0')}-12`;
+  await cliquerBouton('Nouvelle saisie', { dansDialogue: false });
+  await choisir('Campement', contexte.bloc.campement_nom);
+  await remplir('Date', datePasse);
+  await remplir('Activité', 'TRAITEMENT');
+  await pause(600);
+  await choisir('Unité', 'Jours');
+  await pause(900);
+  verifier((await dialogueTexte()).includes('Saisie sur'), 'Date d’un mois passé : le mois de la saisie est rappelé');
+  await attendreBloc(contexte.bloc.nom);
+  await cocherBloc(contexte.bloc.nom);
+  await pause(300);
+  await quantiteBloc(contexte.bloc.nom, '2');
+  await remplir('Prix (FCFA / jour)', '1500');
+  await pause(300);
+  await cliquerBouton('Enregistrer', { exact: true });
   await attendreReseau();
-  const absent = (await api('GET', `/paiements-salaire/${cible.id}/`)).statut === 404;
-  const depenses = (await api('GET', '/depenses/')).donnees;
-  verifier(absent && !depenses.some((d) => d.origine?.reference === cible.numero), 'Paiement supprimé avec sa dépense');
-  await ecran('08_paiements_effectues');
+  await pause(1200);
+  const anciens = (await api('GET', `/travaux/?bloc_id=${contexte.bloc.id}&date_debut=${datePasse}&date_fin=${datePasse}`)).donnees;
+  verifier(anciens.some((x) => x.activite === 'TRAITEMENT' && x.montant_total === 3000), 'Base : saisie enregistrée sur le mois passé', datePasse);
+  verifier((await texteMain()).includes('TRAITEMENT'), 'Après la saisie, la liste montre le mois de la saisie');
+
+  await aller('/bilan');
+  await pause(1500);
+  const texte = await texteMain();
+  verifier(texte.includes('Total de tous les campements') && !texte.includes('Sous-total'), 'Tableau « tous les campements » : total sans sous-totaux');
+  verifier(!texte.includes('Avance à la saisie'), 'Paiements du mois : plus de mention d’avance');
 });
 
 // ------------------------------------------------------------------ Dépenses
 await etape('Dépenses : origine, création, modification, suppression', async () => {
   await aller('/depenses');
   const texte = await texteMain();
-  verifier(/PAY-\d+/.test(texte) && !/Toutes les origines|Origine/.test(texte), 'Dépenses : numéro du paiement lisible, plus de champ « Origine »');
+  verifier(texte.includes('Travaux des campements') && !/PCP-\d+/.test(texte) && !/Toutes les origines|Origine/.test(texte),
+    'Dépenses : les travaux y figurent, plus de dépense de paiement (17 nov. 2026)');
   verifier(/Catégorie \/ période/.test(texte) || /période/i.test(texte), 'Dépenses : la période remplace l’origine');
-  const lienPaiement = await page.evaluate(() => [...document.querySelectorAll('main table a')].some((a) => a.getAttribute('href') === '/salaires?onglet=paiements'));
-  verifier(lienPaiement, 'Dépenses : dépense de salaire non modifiable ici (lien vers le paiement)');
+  const lienTravail = await page.evaluate(() => [...document.querySelectorAll('main table a')].some((a) => a.getAttribute('href') === '/travaux'));
+  verifier(lienTravail, 'Dépenses : la dépense d’un travail se gère depuis Travaux (lien)');
   await cliquerBouton('Nouvelle dépense', { dansDialogue: false });
   await remplir('Désignation', 'Carburant E2E');
   await choisir('Catégorie', 'a');
-  await remplir('Montant (FCFA)', '12000');
-  await choisir('Bloc', contexte.bloc.code);
+  await remplir('Prix (FCFA / unité)', '12000');
+  await choisir('Campement', contexte.bloc.campement_nom);
   await cliquerBouton('Enregistrer', { exact: true });
   await attendreReseau();
   let d = (await api('GET', '/depenses/')).donnees.find((x) => x.designation === 'Carburant E2E');
-  verifier(d && d.montant_total === 12000 && d.modifiable, 'Dépense créée', d?.categorie);
+  verifier(d && d.montant_total === 12000 && d.modifiable && d.campement_id === contexte.bloc.campement_id && !d.bloc_nom,
+    'Dépense créée, rattachée au campement (pas de bloc)', d?.categorie);
   await actionLigne('Carburant E2E', 'Modifier');
-  await remplir('Montant (FCFA)', '15000');
+  await remplir('Prix (FCFA / unité)', '15000');
   await cliquerBouton('Enregistrer', { exact: true });
   await attendreReseau();
   d = (await api('GET', '/depenses/')).donnees.find((x) => x.designation === 'Carburant E2E');
@@ -577,59 +685,82 @@ await etape('Dépenses : origine, création, modification, suppression', async (
   await attendreReseau();
   d = (await api('GET', '/depenses/')).donnees.find((x) => x.designation === 'Carburant E2E');
   verifier(!d, 'Dépense supprimée');
-  const refus = await api('DELETE', `/depenses/${(await api('GET', '/depenses/')).donnees.find((x) => x.origine?.type === 'SALAIRE').id}/`);
-  verifier(refus.statut === 400, 'API : une dépense de salaire ne se supprime pas directement', JSON.stringify(refus.donnees));
-});
-
-// ------------------------------------------------------------------ Personnes
-await etape('Personnes : fiche, statut, historique et unicité', async () => {
-  await aller('/personnes');
-  await regler('main input[aria-label="Rechercher une personne..."]', MEMBRE1.split(' ')[0]);
-  await pause(900);
-  await attendreReseau();
-  await page.evaluate((nom) => {
-    const tr = [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes(nom.split(' ').slice(1).join(' ')) && x.innerText.includes(nom.split(' ')[0]));
-    tr.click();
-  }, MEMBRE1);
-  await pause(1200);
-  let fiche = await dialogueTexte();
-  verifier(fiche.includes('OUVERTURES') && fiche.includes("Payé via le chef d'équipe"), 'Fiche personne : travail et « Payé via le chef d’équipe »');
-  await ecran('09_personne_fiche');
-  await cliquerBouton('Passer en inactive', {});
-  await attendreReseau();
-  fiche = await dialogueTexte();
-  verifier(fiche.includes('Réactiver') && fiche.includes('Inactive'), 'Fiche personne : passage en inactive');
-  await cliquerBouton('Réactiver', {});
-  await attendreReseau();
-  verifier((await dialogueTexte()).includes('Passer en inactive'), 'Fiche personne : réactivée');
-  await cliquerBouton('Fermer', { exact: true });
-  const [prenom, ...reste] = CHEF.split(' ');
-  await cliquerBouton('Nouvelle personne', { dansDialogue: false });
-  await remplir('Prénom', ` ${prenom.toUpperCase()} `);
-  await remplir('Nom', reste.join(' ').toLowerCase());
-  await remplir('Fonction', 'chef   de chantier');
-  await choisir('Campement', contexte.bloc.campement_nom);  // une personne est enregistrée au niveau du campement
+  // Une seule dépense pour tous les campements (27 nov. 2026), unité « personnes » (par personne)
+  await cliquerBouton('Nouvelle dépense', { dansDialogue: false });
+  await remplir('Désignation', 'Salaire équipe E2E');
+  await remplir('Catégorie', 'Salaires');
+  await remplir('Quantité', '4');
+  await choisir('Unité', 'Personnes');
+  await remplir('Prix (FCFA / personne)', '45000');
+  await choisir('Campement', 'Tous les campements');
   await cliquerBouton('Enregistrer', { exact: true });
   await attendreReseau();
-  const erreur = await dialogueTexte();
-  verifier(/existe déjà/.test(erreur), 'Unicité : doublon de personne refusé (majuscules/espaces ignorés)', (erreur.match(/Cette personne existe déjà[^\n]*/) || [''])[0]);
-  await cliquerBouton('Annuler', { exact: true });
-  const doublonApi = await api('POST', '/personnes/', { prenom, nom: reste.join(' '), bloc_id: contexte.bloc.id, fonction_libelle: 'Manœuvre' });
-  verifier(doublonApi.statut === 400, 'Unicité : doublon refusé aussi par l’API', JSON.stringify(doublonApi.donnees).slice(0, 140));
+  const pourTous = (await api('GET', '/depenses/')).donnees.find((x) => x.designation === 'Salaire équipe E2E');
+  verifier(pourTous && pourTous.campement_id === null && pourTous.campement_nom === 'Tous les campements' && pourTous.rubrique === 'PLANTATION'
+    && pourTous.unite === 'personnes' && pourTous.montant_total === 180000,
+    'Une seule dépense pour tous les campements (4 personnes × 45 000), rubrique Dépenses plantation', JSON.stringify([pourTous?.campement_nom, pourTous?.unite, pourTous?.montant_total]));
+  await actionLigne('Salaire équipe E2E', 'Supprimer');
+  await cliquerBouton('Supprimer', { exact: true });
+  await attendreReseau();
+  // Un seul bouton pour tout (27 nov. 2026) : plus de bouton « Ajouter une prévision » ; la catégorie de la rubrique Prévisions
+  // règle la rubrique du formulaire, et la prévision peut valoir pour tous les campements
+  const boutonsAjout = await page.evaluate(() => [...document.querySelectorAll('main button')].map((b) => b.textContent.trim()).filter((t) => /^(Nouvelle|Ajouter)/.test(t)));
+  verifier(boutonsAjout.length === 1 && boutonsAjout[0] === 'Nouvelle dépense', 'Dépenses : un seul bouton d’ajout (dépense, prévision, salaire…)', boutonsAjout.join(' | '));
+  await cliquerBouton('Nouvelle dépense', { dansDialogue: false });
+  const ordre = await page.evaluate(() => [...[...document.querySelectorAll('[role=dialog]')].pop().querySelectorAll('legend')].map((l) => l.textContent.trim()));
+  verifier(ordre.join('|') === '1 · Quoi|2 · Combien|3 · Où et quand', 'Formulaire en trois étapes dans l’ordre : quoi, combien, où et quand', ordre.join(' | '));
+  const rubriqueCochee = () => page.evaluate(() => [...[...document.querySelectorAll('[role=dialog]')].pop().querySelectorAll('[role=radio]')].find((b) => b.getAttribute('aria-checked') === 'true')?.textContent.trim());
+  verifier((await rubriqueCochee()) === 'Dépenses plantation', 'Rubrique par défaut : Dépenses plantation', await rubriqueCochee());
+  await remplir('Désignation', 'Prévision E2E');
+  await remplir('Catégorie', 'Carburant');
+  await pause(300);
+  verifier((await rubriqueCochee()) === 'Prévisions', 'Catégorie « Carburant » : la rubrique passe toute seule à Prévisions', await rubriqueCochee());
+  await remplir('Prix (FCFA / unité)', '30000');
+  await choisir('Campement', 'Tous les campements');
+  await cliquerBouton('Enregistrer', { exact: true });
+  await attendreReseau();
+  const p = (await api('GET', '/depenses/')).donnees.find((x) => x.designation === 'Prévision E2E');
+  verifier(p && p.campement_id === null && p.campement_nom === 'Tous les campements' && p.rubrique === 'PREVISIONS',
+    'Prévision enregistrée pour tous les campements (rubrique Prévisions)', JSON.stringify([p?.campement_nom, p?.rubrique]));
+  verifier((await texteMain()).includes('Tous les campements'), 'Dépenses : la prévision affiche « Tous les campements »');
+  const refus = await api('DELETE', `/depenses/${(await api('GET', '/depenses/')).donnees.find((x) => x.origine?.type === 'TRAVAIL').id}/`);
+  verifier(refus.statut === 400, 'API : la dépense d’un travail ne se supprime pas directement (elle suit la saisie)', JSON.stringify(refus.donnees));
 });
 
 // ------------------------------------------------------------------ Blocs, achats, activités
+await etape('Codes : aucun code (bloc, campement, plantation, achat) affiché à l’écran', async () => {
+  const exemples = [];
+  for (const chemin of ['/blocs/', '/campements/', '/plantations/', '/achats-particuliers/']) {
+    const liste = (await api('GET', chemin)).donnees;
+    exemples.push(...(Array.isArray(liste) ? liste : liste.results || []).map((x) => x.code || x.reference).filter(Boolean));
+  }
+  for (const chemin of ['/blocs', '/travaux', '/depenses', '/stock', '/particuliers', '/exploitation', '/plantations', '/campements', '/categories',
+    '/types-travaux', `/blocs/${contexte.bloc.id}`, `/campements/${contexte.bloc.campement_id}`]) {
+    await aller(chemin);
+    await pause(900);
+    const texte = await page.evaluate(() => document.querySelector('main')?.innerText || '');
+    const vus = exemples.filter((c) => texte.includes(c));
+    verifier(vus.length === 0, `${chemin} : aucun code affiché`, vus.slice(0, 3).join(', '));
+  }
+});
+
 await etape('Blocs : nombre de plantes modifiable', async () => {
   await aller('/blocs');
-  await actionLigne(contexte.bloc.code, 'Modifier');
+  await actionLigne(contexte.bloc.nom, 'Modifier');
   await remplir('Nombre de plantes', '');
   await cliquerBouton('Enregistrer', { exact: true });
   verifier((await dialogueTexte()).includes('Le nombre de plantes est obligatoire'), 'Blocs : nombre de plantes obligatoire');
-  await remplir('Nombre de plantes', '7001');
+  // Refonte client : le nombre de plants est le plafond des saisies ; il ne descend pas sous ce qui est déjà saisi
+  await remplir('Nombre de plantes', '1');
+  await cliquerBouton('Enregistrer', { exact: true });
+  await attendreReseau();
+  verifier(/Minimum .* plants : déjà saisis sur ce bloc/.test(await dialogueTexte()), 'Blocs : impossible de descendre sous les plants déjà saisis');
+  const nouveau = Number(contexte.bloc.nombre_plantes) + 1;
+  await remplir('Nombre de plantes', String(nouveau));
   await cliquerBouton('Enregistrer', { exact: true });
   await attendreReseau();
   const b = (await api('GET', `/blocs/${contexte.bloc.id}/`)).donnees;
-  verifier(b.nombre_plantes === 7001, 'Base : nombre de plantes enregistré', b.nombre_plantes);
+  verifier(b.nombre_plantes === nouveau, 'Base : nombre de plantes enregistré', b.nombre_plantes);
   const refus = await api('PATCH', `/blocs/${contexte.bloc.id}/`, { nombre_plantes: -5 });
   verifier(refus.statut === 400, 'API : nombre de plantes négatif refusé');
 });
@@ -641,7 +772,7 @@ await etape('Achats particuliers : reçu, modification, suppression', async () =
   await remplir('Produit acheté', 'Régimes E2E');
   await remplir('Poids / Quantité', '100');
   await remplir('Prix unitaire (FCFA)', '75');
-  await choisir('Bloc', contexte.bloc.code);
+  await choisir('Campement', contexte.bloc.campement_nom);
   await cliquerBouton('Enregistrer', { exact: true });
   await attendreReseau();
   verifier((await dialogueTexte()).includes('Achat enregistré'), 'Achat : confirmation affichée');
@@ -682,229 +813,60 @@ await etape('Prévisions retirées', async () => {
   await aller('/dashboard');
   verifier(!(await texteMain()).includes('Prévu et réalisé'), 'Tableau de bord : plus de graphique « Prévu et réalisé »');
   await aller('/rapports');
-  verifier(!(await texteMain()).includes('Budget prévu'), 'Rapports : plus de feuille Prévisions');
+  verifier(await page.evaluate(() => location.pathname) === '/rapport-mois' && !(await texteMain()).includes('Budget prévu'), 'Rapports : centralisés, plus de feuille Prévisions');
   verifier((await api('GET', '/tableau-de-bord/')).donnees.previsionsData === undefined, 'API tableau de bord : plus de données de prévisions');
 });
 
-await etape('Travaux : statut propre, annulation, suppression', async () => {
+await etape('Travaux : fiche d’une saisie, annulation, rétablissement, suppression', async () => {
   const activiteId = (await api('GET', '/types-travaux/')).donnees.find((a) => a.libelle === 'AUTRE').id;
-  const creation = await api('POST', '/travaux/', { type_travail_id: activiteId, bloc_id: contexte.bloc.id, date_travail: dansJours(10), date_fin: dansJours(12),
-    unite: 'ha', quantite: 1, prix_unitaire: 40000, personnes_ids: [contexte.personnes[3].id], activite_autre: 'Essai E2E annulation' });
-  verifier(creation.statut === 201, 'Travaux : travail à venir créé pour l’essai', String(creation.statut));
-  const futur = creation.donnees;
-  const salairesFutur = (await api('GET', `/salaires/?travail_id=${futur.id}`)).donnees;
-  verifier(salairesFutur.length === 1 && salairesFutur[0].montant_du === 40000 && salairesFutur[0].personne_id === contexte.personnes[3].id,
-    'Travail créé → rémunération créée automatiquement (une seule, au bon bénéficiaire)', `${salairesFutur.length}`);
+  const creation = await api('POST', '/travaux/', { type_travail_id: activiteId, activite_autre: 'Essai E2E annulation', bloc_id: contexte.bloc.id,
+    date_travail: aujourdhui(), unite: 'ha', quantite: 1, prix_unitaire: 40000 });
+  verifier(creation.statut === 201 && !('remuneration' in creation.donnees) && !('equipe_id' in creation.donnees),
+    'Saisie créée par l’API, sans équipe ni rémunération', String(creation.statut));
+  const saisie = creation.donnees;
+  verifier((await api('POST', '/travaux/', { type_travail_id: activiteId, activite_autre: 'Futur', bloc_id: contexte.bloc.id,
+    date_travail: dansJours(3), unite: 'ha', quantite: 1, prix_unitaire: 1 })).statut === 400, 'API : saisie dans le futur refusée');
   await aller('/travaux');
   const entetes = await page.evaluate(() => [...document.querySelectorAll('main table thead th')].map((th) => th.innerText.trim()));
-  const texte = await texteMain();
-  verifier(entetes.includes('Statut') && !entetes.some((e) => /paiement/i.test(e)) && !/À payer|Partiellement payé|reste \d/.test(texte),
-    'Travaux : la liste n’affiche que le statut du travail (pas de statut de paiement)', entetes.join(' | '));
-  // Fiche : pas d'état de paiement, lien vers la rémunération
-  await page.evaluate(() => {
-    const tr = [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes('Essai E2E annulation'));
-    tr.click();
-  });
-  await pause(900);
+  verifier(entetes.includes('Statut') && !entetes.some((e) => /équipe|responsable|paiement/i.test(e)), 'Travaux : plus de colonne équipe / responsable', entetes.join(' | '));
+  await page.evaluate(() => [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes('Essai E2E annulation')).click());
+  await pause(800);
   const fiche = await dialogueTexte();
-  verifier(fiche.includes('Rémunération') && fiche.includes('40 000 FCFA') && !/Reste à payer|Partiellement|Payé/.test(fiche), 'Fiche travail : montant de la rémunération sans état de paiement');
+  verifier(fiche.includes('40 000 FCFA') && fiche.includes('Paiement du campement') && !/Équipe|Rémunération/.test(fiche),
+    'Fiche : quantité × prix = montant, renvoi au paiement du campement', fiche.slice(0, 160).replace(/\n/g, ' '));
   await ecran('10_fiche_travail');
-  // Annuler depuis la fiche (menu « ⋯ »)
   await page.evaluate(() => [...document.querySelectorAll('[role=dialog] button[aria-label="Plus d\'actions"]')].pop().click());
   await pause(300);
-  const menu = await page.evaluate(() => [...document.querySelectorAll('[role=menu] [role=menuitem]')].map((x) => x.textContent.trim()));
-  verifier(menu.includes('Annuler le travail') && menu.includes('Supprimer'), 'Fiche travail : annuler et supprimer proposés dans le menu', menu.join(' | '));
-  await page.evaluate(() => [...document.querySelectorAll('[role=menu] [role=menuitem]')].find((x) => x.textContent.trim().startsWith('Annuler le travail')).click());
+  await page.evaluate(() => [...document.querySelectorAll('[role=menu] [role=menuitem]')].find((x) => x.textContent.trim().startsWith('Annuler la saisie')).click());
   await pause(400);
-  verifier((await dialogueTexte()).includes('ne sont plus payables'), 'Annulation : confirmation claire (rémunération plus payable)');
-  await cliquerBouton('Annuler le travail', { exact: true });
+  verifier((await dialogueTexte()).includes('ne compte plus dans le dû'), 'Annulation : confirmation claire');
+  await cliquerBouton('Annuler la saisie', { exact: true });
   await attendreReseau();
-  const annule = (await api('GET', `/travaux/${futur.id}/`)).donnees;
-  const salaireAnnule = (await api('GET', `/salaires/${salairesFutur[0].id}/`)).donnees;
-  verifier(annule.statut === 'ANNULE' && salaireAnnule.statut === 'ANNULEE' && salaireAnnule.reste === 0, 'Base : travail annulé → rémunération annulée, non payable, historique conservé', `${annule.statut} ${salaireAnnule.statut}`);
-  const refus = await api('POST', '/paiements-salaire/', { salaire_id: salairesFutur[0].id, montant: 1000, type_paiement: 'ESPECES' });
-  verifier(refus.statut === 400, 'API : une rémunération annulée ne peut pas être payée', JSON.stringify(refus.donnees).slice(0, 100));
-  await cliquerBouton('Fermer', { exact: true }).catch(() => undefined);
-  await aller('/salaires');
-  await cliquerBouton('Nouveau paiement', { dansDialogue: false });
-  await pause(500);
-  verifier(!(await page.evaluate((id) => !!document.querySelector(`[role=dialog] li[data-remuneration="${id}"]`), String(salairesFutur[0].id))),
-    'Nouveau paiement : la rémunération annulée n’est pas proposée');
-  await cliquerBouton('Fermer', { exact: true });
-  // Rétablir puis supprimer
+  verifier((await api('GET', `/travaux/${saisie.id}/`)).donnees.statut === 'ANNULE', 'Base : saisie annulée');
   await aller('/travaux');
-  await actionLigne('Essai E2E annulation', 'Rétablir le travail');
+  await actionLigne('Essai E2E annulation', 'Rétablir la saisie');
   await attendreReseau();
-  verifier((await api('GET', `/salaires/${salairesFutur[0].id}/`)).donnees.statut === 'NON_PAYEE', 'Travail rétabli → rémunération de nouveau à payer');
+  verifier((await api('GET', `/travaux/${saisie.id}/`)).donnees.statut === 'VALIDE', 'Saisie rétablie');
   await actionLigne('Essai E2E annulation', 'Supprimer');
-  const confirmation = await dialogueTexte();
-  verifier(confirmation.includes('Supprimer le travail') && confirmation.includes('irréversible'), 'Suppression : confirmation claire demandée');
+  verifier((await dialogueTexte()).includes('irréversible'), 'Suppression : confirmation claire demandée');
   await cliquerBouton('Supprimer', { exact: true });
   await attendreReseau();
-  verifier((await api('GET', `/travaux/${futur.id}/`)).statut === 404 && (await api('GET', `/salaires/${salairesFutur[0].id}/`)).statut === 404,
-    'Base : travail sans paiement supprimé avec sa rémunération (tracé au journal)');
-  // Un travail payé est protégé
-  const protege = await api('DELETE', `/travaux/${contexte.travail.id}/`);
-  verifier(protege.statut === 400 && /paiements/.test(JSON.stringify(protege.donnees)), 'API : un travail payé ne peut pas être supprimé', JSON.stringify(protege.donnees).slice(0, 100));
-  await aller('/travaux');
-  await page.evaluate(() => [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes('Équipe E2E Ouvertures'))
-    .querySelector('button[aria-label="Plus d\'actions"]').click());
-  await pause(300);
-  const supprimerDesactive = await page.evaluate(() => [...document.querySelectorAll('[role=menu] [role=menuitem]')].find((x) => x.textContent.trim() === 'Supprimer')?.disabled);
-  verifier(supprimerDesactive === true, 'Travaux : « Supprimer » désactivé quand des paiements existent');
-  await page.keyboard.press('Escape');
-  const journal = (await api('GET', '/journal/')).donnees;
-  verifier(journal.some((j) => /annulée avec le travail/.test(j.details || '')) && journal.some((j) => /supprimée avec le travail/.test(j.details || '')),
-    'Journal : annulation et suppression de la rémunération tracées');
+  verifier((await api('GET', `/travaux/${saisie.id}/`)).statut === 404, 'Base : saisie supprimée');
 });
 
 // ------------------------------------------------------------------ Annulations, suppressions, bilan
-const personneSeule = () => contexte.personnes[3];
 const creerTravailApi = async (corps = {}) => {
   const activiteId = (await api('GET', '/types-travaux/')).donnees.find((a) => a.libelle === 'OUVERTURES').id;
-  const r = await api('POST', '/travaux/', { type_travail_id: activiteId, bloc_id: contexte.bloc.id, date_travail: dansJours(-3), date_fin: dansJours(-2),
-    unite: 'ha', quantite: 10, prix_unitaire: 1000, personnes_ids: [personneSeule().id], activite_autre: '', ...corps });
-  if (r.statut !== 201) throw new Error(`création de travail : ${r.statut} ${JSON.stringify(r.donnees)}`);
+  const r = await api('POST', '/travaux/', { type_travail_id: activiteId, bloc_id: contexte.bloc.id, date_travail: aujourdhui(),
+    unite: 'ha', quantite: 1, prix_unitaire: 10000, ...corps });
+  if (r.statut !== 201) throw new Error(`création de saisie : ${r.statut} ${JSON.stringify(r.donnees)}`);
   return r.donnees;
 };
-const payerApi = async (travail, montant) => {
-  const salaire = (await api('GET', `/salaires/?travail_id=${travail.id}`)).donnees[0];
-  const r = await api('POST', '/paiements-salaire/', { salaire_id: salaire.id, montant, type_paiement: 'ESPECES' });
+const payerApi = async (montant) => {
+  const r = await api('POST', '/paiements-campement/', { campement_id: contexte.bloc.campement_id, montant, type_paiement: 'ESPECES' });
   if (r.statut !== 201) throw new Error(`paiement : ${r.statut} ${JSON.stringify(r.donnees)}`);
-  return { salaire, paiement: r.donnees };
+  return r.donnees;
 };
-
-await etape('Paiements : annuler un paiement (liste, historique, reçu annulé)', async () => {
-  const travail = await creerTravailApi({ activite_autre: '' });
-  const { salaire, paiement } = await payerApi(travail, 4000);
-  await aller('/salaires?onglet=paiements');
-  await actionLigne(paiement.numero, 'Annuler le paiement');
-  const confirmation = await dialogueTexte();
-  verifier(confirmation.includes(paiement.numero) && confirmation.includes('historique') && confirmation.includes('reste à payer'),
-    'Annuler un paiement : confirmation claire (historique conservé, reste à payer qui remonte)');
-  await cliquerBouton('Annuler le paiement', { exact: true });
-  await attendreReseau();
-  await pause(900);
-  const p = (await api('GET', `/paiements-salaire/${paiement.id}/`)).donnees;
-  const s = (await api('GET', `/salaires/${salaire.id}/`)).donnees;
-  verifier(p.annule === true && p.depense_id === null && s.montant_paye === 0 && s.reste === 10000 && s.statut === 'NON_PAYEE',
-    'Base : paiement annulé (conservé), dépense supprimée, reste à payer revenu à 10 000', `${p.annule} ${s.reste}`);
-  const depenses = (await api('GET', '/depenses/')).donnees;
-  verifier(!depenses.some((d) => d.origine?.reference === paiement.numero), 'Base : la dépense du paiement annulé n’existe plus');
-  const ligne = await page.evaluate((numero) => [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes(numero))?.innerText || '', paiement.numero);
-  verifier(ligne.includes('Annulé'), 'Liste des paiements : le paiement annulé reste visible, marqué « Annulé »', ligne.replace(/\n/g, ' ').slice(0, 80));
-  const aEdition = await page.evaluate((numero) => !![...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes(numero))?.querySelector('button[aria-label="Modifier"]'), paiement.numero);
-  verifier(!aEdition, 'Paiement annulé : plus de bouton « Modifier »');
-  verifier((await texteMain()).includes('annulé'), 'Liste des paiements : le nombre de paiements annulés est indiqué');
-  await page.evaluate((numero) => [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes(numero)).click(), paiement.numero);
-  await pause(900);
-  const recu = await dialogueTexte();
-  verifier(recu.includes('Paiement annulé') && recu.includes(paiement.numero) && !recu.includes('Annuler le paiement'), 'Reçu d’un paiement annulé : mention « Paiement annulé », plus d’action d’annulation');
-  await ecran('12_recu_annule');
-  await cliquerBouton('Fermer', { exact: true });
-  const refus = await api('POST', `/paiements-salaire/${paiement.id}/annuler/`, {});
-  verifier(refus.statut === 400, 'API : un paiement déjà annulé ne s’annule pas deux fois');
-  // La rémunération est de nouveau payable
-  const nouveau = await api('POST', '/paiements-salaire/', { salaire_id: salaire.id, montant: 10000, type_paiement: 'ESPECES' });
-  verifier(nouveau.statut === 201, 'Après annulation, la rémunération peut être payée de nouveau en entier');
-});
-
-await etape('Travaux : annuler un travail terminé et payé (cascade), rétablir, puis supprimer', async () => {
-  const termine = await creerTravailApi({ activite_autre: '' });
-  verifier(termine.statut === 'TERMINE' && termine.peut_annuler === true && termine.peut_supprimer === true, 'Travail terminé sans paiement : annulable et supprimable');
-  const { salaire, paiement } = await payerApi(termine, 3000);
-  verifier((await api('GET', '/depenses/')).donnees.some((d) => d.origine?.reference === paiement.numero), 'Le paiement a sa dépense avant l’annulation du travail');
-  await aller('/travaux');
-  // Le travail le plus récent est en tête de liste (liste chargée par le serveur : attendre son affichage)
-  await page.waitForSelector('table tbody tr button[aria-label="Plus d\'actions"]', { timeout: 10000 });
-  await page.evaluate(() => document.querySelector('table tbody tr button[aria-label="Plus d\'actions"]').click());
-  await pause(300);
-  const menu = await page.evaluate(() => [...document.querySelectorAll('[role=menu] [role=menuitem]')].map((x) => ({ t: x.textContent.trim(), d: x.disabled })));
-  verifier(menu.find((m) => m.t === 'Annuler le travail')?.d === false && menu.find((m) => m.t === 'Supprimer')?.d === true,
-    'Menu du travail payé : « Annuler » toujours disponible, « Supprimer » grisé (historique des paiements)', JSON.stringify(menu));
-  await page.evaluate(() => [...document.querySelectorAll('[role=menu] [role=menuitem]')].find((x) => x.textContent.trim() === 'Annuler le travail').click());
-  await pause(400);
-  const confirmation = await dialogueTexte();
-  verifier(/1 paiement/.test(confirmation) && confirmation.includes('annulés avec lui') && confirmation.includes('quel que soit son statut'),
-    'Annuler un travail payé : la confirmation annonce l’annulation de ses paiements', confirmation.slice(0, 200).replace(/\n/g, ' '));
-  await cliquerBouton('Annuler le travail', { exact: true });
-  await attendreReseau();
-  await pause(600);
-  const travailAnnule = (await api('GET', `/travaux/${termine.id}/`)).donnees;
-  const salaireAnnule = (await api('GET', `/salaires/${salaire.id}/`)).donnees;
-  const paiementAnnule = (await api('GET', `/paiements-salaire/${paiement.id}/`)).donnees;
-  verifier(travailAnnule.statut === 'ANNULE' && salaireAnnule.statut === 'ANNULEE' && paiementAnnule.annule === true && paiementAnnule.motif_annulation === 'Travail annulé',
-    'Base : travail annulé → rémunération annulée, paiement annulé avec lui (historique conservé)', `${travailAnnule.statut} ${salaireAnnule.statut} ${paiementAnnule.annule}`);
-  verifier(!(await api('GET', '/depenses/')).donnees.some((d) => d.origine?.reference === paiement.numero), 'Base : la dépense du paiement est supprimée, plus comptée');
-  const refusPaiement = await api('POST', '/paiements-salaire/', { salaire_id: salaire.id, montant: 1000, type_paiement: 'ESPECES' });
-  verifier(refusPaiement.statut === 400, 'API : un travail annulé n’est plus payable');
-  // Rétablir : le travail et ses paiements annulés avec lui reprennent effet
-  await aller('/travaux');
-  await actionLigne('Annulé', 'Rétablir le travail');
-  await attendreReseau();
-  await pause(600);
-  const retabli = (await api('GET', `/salaires/${salaire.id}/`)).donnees;
-  verifier(retabli.statut === 'PARTIELLE' && retabli.montant_paye === 3000, 'Base : travail rétabli → rémunération et paiement de nouveau en vigueur', `${retabli.statut} ${retabli.montant_paye}`);
-  // On annule à nouveau pour la suite de l'essai
-  await api('POST', `/travaux/${termine.id}/annuler/`, {});
-  // Travail terminé sans aucun paiement : suppression avec confirmation
-  const libre = await creerTravailApi({ activite_autre: '' });
-  await aller('/travaux');
-  await page.evaluate(() => document.querySelector('table tbody tr button[aria-label="Plus d\'actions"]').click());
-  await pause(300);
-  await page.evaluate(() => [...document.querySelectorAll('[role=menu] [role=menuitem]')].find((x) => x.textContent.trim() === 'Supprimer').click());
-  await pause(400);
-  verifier((await dialogueTexte()).includes('irréversible'), 'Suppression d’un travail : confirmation demandée');
-  await cliquerBouton('Supprimer', { exact: true });
-  await attendreReseau();
-  verifier((await api('GET', `/travaux/${libre.id}/`)).statut === 404, 'Base : travail sans paiement supprimé');
-});
-
-await etape('Dépenses : statut automatique (Payée / Avance), réactiver un paiement, filigrane du reçu', async () => {
-  await aller('/depenses');
-  await cliquerBouton('Nouvelle dépense', { dansDialogue: false });
-  verifier(!(await dialogueTexte()).includes('Statut'), 'Formulaire de dépense : plus de champ « Statut »');
-  await cliquerBouton('Annuler', { exact: true });
-  const categorie = (await api('GET', '/categories-depenses/')).donnees.find((c) => !c.systeme);
-  const saisie = await api('POST', '/depenses/', { designation: 'Dépense E2E statut', categorie_id: categorie.id, bloc_id: contexte.bloc.id, date: aujourdhui(), montant_total: 2500, statut: 'AVANCE' });
-  verifier(saisie.statut === 201 && saisie.donnees.statut === 'PAYEE', 'Dépense saisie à la main : toujours « Payée » (statut envoyé ignoré)', saisie.donnees.statut);
-
-  // Travail avec avance de 3 000 : la dépense de l'avance est « Avance » tant que la rémunération n'est pas soldée
-  const travail = await creerTravailApi({ activite_autre: '', avance: { montant: 3000, type_paiement: 'ESPECES' } });
-  const salaire = (await api('GET', `/salaires/?travail_id=${travail.id}`)).donnees[0];
-  const statutDe = async (numero) => (await api('GET', '/depenses/')).donnees.find((d) => d.origine?.reference === numero)?.statut;
-  const avance = (await api('GET', `/paiements-salaire/?salaire_id=${salaire.id}`)).donnees.find((p) => p.est_avance);
-  verifier(await statutDe(avance.numero) === 'AVANCE', 'Dépense d’une avance non soldée : statut « Avance »');
-  const solde = (await api('POST', '/paiements-salaire/', { salaire_id: salaire.id, montant: 7000, type_paiement: 'ESPECES' })).donnees;
-  verifier(await statutDe(avance.numero) === 'PAYEE' && await statutDe(solde.numero) === 'PAYEE', 'Rémunération soldée : l’avance passe à « Payée »');
-
-  // Annuler le solde : l'avance redevient « Avance » ; le réactiver (écran) : tout redevient « Payée »
-  await aller('/salaires?onglet=paiements');
-  await actionLigne(solde.numero, 'Annuler le paiement');
-  await cliquerBouton('Annuler le paiement', { exact: true });
-  await attendreReseau();
-  await pause(900);
-  verifier(await statutDe(avance.numero) === 'AVANCE', 'Paiement du solde annulé : l’avance redevient « Avance »');
-  await actionLigne(solde.numero, 'Réactiver le paiement');
-  await attendreReseau();
-  await pause(900);
-  verifier(await statutDe(solde.numero) === 'PAYEE' && await statutDe(avance.numero) === 'PAYEE', 'Paiement réactivé : dépense recréée, tout est « Payée »');
-  verifier(((await api('GET', `/paiements-salaire/${solde.id}/`)).donnees).annule === false, 'Base : le paiement n’est plus annulé');
-
-  // Reçu : filigrane « PAYÉ » quand le paiement solde la rémunération, aucun pour un acompte
-  const filigrane = () => page.evaluate(() => { const r = document.querySelector('[role=dialog] .recu'); return r ? getComputedStyle(r, '::after').content : null; });
-  await page.evaluate((numero) => [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes(numero)).click(), solde.numero);
-  await pause(900);
-  const contenuSolde = await filigrane();
-  verifier(/PAYÉ/.test(contenuSolde || ''), 'Reçu d’un paiement qui solde : filigrane « PAYÉ »', String(contenuSolde));
-  await ecran('13_recu_paye');
-  await cliquerBouton('Fermer', { exact: true });
-  await page.evaluate((numero) => [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes(numero)).click(), avance.numero);
-  await pause(900);
-  const contenuAvance = await filigrane();
-  verifier(contenuAvance === 'none' || contenuAvance === 'normal', 'Reçu d’une avance non soldée à son émission : pas de filigrane PAYÉ', String(contenuAvance));
-  await cliquerBouton('Fermer', { exact: true });
-});
 
 await etape('Stock : retirer un produit du stock et le remettre', async () => {
   const produit = (await api('POST', '/produits/', { nom: 'Produit E2E retrait', unite: 'kg', stock_minimum: 500, prix_unitaire: 200 })).donnees;
@@ -924,89 +886,50 @@ await etape('Stock : retirer un produit du stock et le remettre', async () => {
   await api('DELETE', `/produits/${produit.id}/`);
 });
 
-await etape('Utilisateurs : le Super admin crée un superviseur et suit son activité', async () => {
-  const email = 'awa.e2e@allakro.com';
+await etape('Compte unique : plus de page Utilisateurs ; responsable de campement sans compte', async () => {
   await aller('/utilisateurs');
-  await cliquerBouton('Nouvel utilisateur', { dansDialogue: false });
-  await pause(300);
-  await cliquerBouton('Créer le compte');
-  const erreurs = await dialogueTexte();
-  verifier(erreurs.includes('Le prénom est obligatoire') && erreurs.includes('Le nom est obligatoire') && !erreurs.includes("Le bloc d'affectation"),
-    'Création d’un superviseur : prénom et nom obligatoires (plus de bloc : il est responsable de campements)', erreurs.slice(0, 160));
-  await remplir('Prénom', 'Awa');
-  await remplir('Nom', 'Suivie E2E');
-  await remplir('Téléphone', '07 55 44 33 22');
-  await remplir('Email (identifiant de connexion)', email);
-  await remplir('Mot de passe', 'Superviseur@2026');
-  await ecran('15_nouveau_superviseur');
-  await cliquerBouton('Créer le compte');
-  await attendreReseau();
-  await pause(900);
-  const compte = (await api('GET', '/utilisateurs/')).donnees.find((u) => u.email === email);
-  const personne = (await api('GET', '/personnes/')).donnees.find((p) => p.nom === 'Suivie E2E');
-  verifier(compte?.role === 'superviseur' && !personne?.bloc_id && personne?.fonction_libelle === 'Superviseur',
-    'Base : compte superviseur et fiche du personnel créés ensemble (sans bloc)', JSON.stringify([compte?.role, personne?.bloc_id, personne?.fonction_libelle]));
-  // On lui confie le campement du bloc de référence : il en devient le responsable et gère tous ses blocs
-  const confie = await api('PATCH', `/utilisateurs/${compte.id}/`, { campements_ids: [contexte.bloc.campement_id] });
-  verifier(confie.statut === 200 && (await api('GET', `/campements/${contexte.bloc.campement_id}/`)).donnees.responsable_id === compte.personne_id,
-    'Campement confié au superviseur : il en est le responsable', String(confie.statut));
-
-  // Le superviseur se connecte et agit ; le Super admin le suit
-  await api('POST', '/auth/logout/');
-  const connexionSup = await api('POST', '/auth/login/', { username: email, password: 'Superviseur@2026' });
-  verifier(connexionSup.statut === 200, 'Le nouveau superviseur peut se connecter', String(connexionSup.statut));
-  const categorie = (await api('GET', '/categories-depenses/')).donnees.find((c) => !c.systeme);
-  await api('POST', '/depenses/', { designation: 'Dépense du superviseur E2E', categorie_id: categorie.id, bloc_id: contexte.bloc.id, date: aujourdhui(), montant_total: 1500 });
-  await api('POST', '/auth/logout/');
-  await connexion('admin@allakro.com', 'Allakro@2025');
-  await aller('/utilisateurs');
-  await page.evaluate((email) => [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes(email)).click(), email);
-  await pause(1200);
-  const suivi = await dialogueTexte();
-  verifier(suivi.includes('Suivi — Awa Suivie E2E') && suivi.includes('Connexions') && suivi.includes('Dernières actions') && suivi.includes('Dépense du superviseur E2E'),
-    'Fiche de suivi : connexions, actions par type et dernières actions du superviseur', suivi.slice(0, 220).replace(/\n/g, ' '));
-  await ecran('16_suivi_utilisateur');
-  await cliquerBouton('Fermer', { exact: true });
-  // Désactivation depuis le menu : refusée tant que ce superviseur est responsable d'un campement
-  await actionLigne(email, 'Désactiver le compte');
-  await attendreReseau();
   await pause(600);
-  const compteEncore = (await api('GET', '/utilisateurs/')).donnees.find((u) => u.email === email);
-  verifier(compteEncore?.actif === true && (await toasts()).includes('responsable de campement'),
-    'Responsable de campement : désactivation refusée tant qu’il gère un campement', (await toasts()).slice(0, 140));
-  // Après avoir désigné un autre responsable (le Super admin), la désactivation est permise
-  const moiBoss = (await api('GET', '/auth/me/')).donnees;
-  await api('PATCH', `/campements/${contexte.bloc.campement_id}/`, { responsable_id: moiBoss.personne_id });
-  await fermerToasts();
-  await actionLigne(email, 'Désactiver le compte');
-  await attendreReseau();
-  await pause(600);
-  verifier((await api('GET', '/utilisateurs/')).donnees.find((u) => u.email === email)?.actif === false, 'Base : compte désactivé');
+  verifier(await page.evaluate(() => location.pathname) === '/dashboard', 'L’adresse /utilisateurs renvoie au tableau de bord');
+  const menu = await page.evaluate(() => ({ utilisateurs: !!document.querySelector('a[href="/utilisateurs"]'),
+    administration: [...document.querySelectorAll('button')].some((b) => b.offsetParent && b.textContent.trim() === 'Administration') }));
+  verifier(!menu.utilisateurs && menu.administration, 'Menu : plus d’entrée « Utilisateurs » (section Administration conservée pour le Journal)', JSON.stringify(menu));
+  verifier((await api('GET', '/utilisateurs/')).statut === 404 && (await api('GET', '/roles/')).statut === 404, 'API : plus de gestion des comptes (404)');
+  const moi = (await api('GET', '/auth/me/')).donnees;
+  verifier(moi.role === 'big_boss', 'Compte principal : rôle interne inchangé (big_boss)', moi.role);
+  const entete = await page.evaluate(() => document.querySelector('header')?.innerText || '');
+  verifier(entete.includes('Superviseur') && !entete.includes('Super admin'), 'En-tête : le compte s’appelle « Superviseur »', entete.replace(/\s+/g, ' ').slice(0, 120));
+  // Un responsable de campement est une personne (prénom, nom, téléphone), sans compte
+  const creation = await api('POST', '/personnes/', { prenom: 'Awa', nom: 'Responsable E2E', telephone: '07 55 44 33 22' });
+  verifier(creation.statut === 201 && creation.donnees.compte === null, 'Base : responsable créé sans compte', String(creation.statut));
+  const personne = creation.donnees;
+  const ancien = (await api('GET', `/campements/${contexte.bloc.campement_id}/`)).donnees.responsable_id;
+  const confie = await api('PATCH', `/campements/${contexte.bloc.campement_id}/`, { responsable_id: personne.id });
+  verifier(confie.statut === 200 && confie.donnees.responsable_id === personne.id, 'Campement confié : elle en est la responsable', String(confie.statut));
+  const refus = await api('PATCH', `/personnes/${personne.id}/`, { actif: false });
+  verifier(refus.statut === 400 && JSON.stringify(refus.donnees).includes('actif'), 'Désactivation refusée tant qu’elle gère un campement', JSON.stringify(refus.donnees).slice(0, 140));
+  await api('PATCH', `/campements/${contexte.bloc.campement_id}/`, { responsable_id: ancien });
+  verifier((await api('PATCH', `/personnes/${personne.id}/`, { actif: false })).statut === 200, 'Base : responsable désactivé après changement de responsable');
 });
 
-await etape('Dépenses : supprimer une dépense automatique (paiement, achat) avec confirmation', async () => {
-  const travail = await creerTravailApi({ activite_autre: '' });
-  const { salaire, paiement } = await payerApi(travail, 2500);
-  await aller('/depenses');
-  await actionLigne(paiement.numero, 'Supprimer');
-  const confirmation = await dialogueTexte();
-  verifier(confirmation.includes(paiement.numero) && confirmation.includes('annule ce paiement'), 'Dépense de salaire : confirmation « supprimer = annuler le paiement »');
-  await ecran('13_confirmation_depense_salaire');
-  await cliquerBouton('Supprimer la dépense', { exact: true });
-  await attendreReseau();
-  const p = (await api('GET', `/paiements-salaire/${paiement.id}/`)).donnees;
-  verifier(p.annule === true && (await api('GET', `/salaires/${salaire.id}/`)).donnees.reste === 10000, 'Base : le paiement est annulé, le reste à payer remonte');
-  verifier(!(await texteMain()).includes(paiement.numero), 'Dépenses : la ligne disparaît de la liste');
+await etape('Dépenses : travaux comptés (statut selon les paiements) ; dépense d’achat supprimée avec confirmation', async () => {
+  const travail = await creerTravailApi();
+  const depenseDe = async () => (await api('GET', '/depenses/')).donnees.find((d) => d.origine?.type === 'TRAVAIL' && d.origine.id === travail.id);
+  const d = await depenseDe();
+  verifier(d && d.categorie === 'Travaux des campements' && d.montant_total === travail.montant_total && !d.modifiable,
+    'Base : un travail crée sa dépense « Travaux des campements », non modifiable ici', JSON.stringify([d?.categorie, d?.statut, d?.montant_total]));
+  const paiement = await payerApi(2500);
+  verifier(!(await api('GET', '/depenses/')).donnees.some((x) => x.origine?.reference === paiement.numero), 'Base : un paiement de campement ne crée plus de dépense');
+  await api('POST', `/paiements-campement/${paiement.id}/annuler/`, { motif: 'Essai E2E' });
   // Achat : la dépense disparaît avec l'achat
   const achat = await api('POST', '/achats-particuliers/', { particulier_nom: 'Vendeur E2E bis', designation: 'Régimes E2E bis', poids: 10, unite_poids: 'kg', prix_unitaire: 100,
-    date_achat: aujourdhui(), bloc_id: contexte.bloc.id, montant_verse: 400 });
+    date_achat: aujourdhui(), campement_id: contexte.bloc.campement_id, montant_verse: 400 });
   verifier(achat.statut === 201 && achat.donnees.depense_id !== null, 'Achat créé pour l’essai avec une avance : sa dépense apparaît', String(achat.statut));
   const depenseAchat = (await api('GET', '/depenses/')).donnees.find((d) => d.origine?.reference === achat.donnees.reference);
   verifier(depenseAchat?.montant_total === 400 && depenseAchat?.statut === 'AVANCE', 'Dépense d’un achat : seule l’avance versée (400 sur 1 000) est comptée, statut Avance', JSON.stringify([depenseAchat?.montant_total, depenseAchat?.statut]));
   await api('POST', `/achats-particuliers/${achat.donnees.id}/payer/`, { montant: 600, type_paiement: 'ESPECES' });
   const soldee = (await api('GET', '/depenses/')).donnees.find((d) => d.origine?.reference === achat.donnees.reference);
   verifier(soldee?.montant_total === 1000 && soldee?.statut === 'PAYEE', 'Achat soldé : la dépense passe à 1 000 et au statut Payée', JSON.stringify([soldee?.montant_total, soldee?.statut]));
-  const sansVersement = await api('POST', '/achats-particuliers/', { particulier_nom: 'Vendeur E2E ter', designation: 'Bois E2E', poids: 2, unite_poids: 'kg', prix_unitaire: 100, date_achat: aujourdhui(), bloc_id: contexte.bloc.id, montant_verse: 0 });
+  const sansVersement = await api('POST', '/achats-particuliers/', { particulier_nom: 'Vendeur E2E ter', designation: 'Bois E2E', poids: 2, unite_poids: 'kg', prix_unitaire: 100, date_achat: aujourdhui(), campement_id: contexte.bloc.campement_id, montant_verse: 0 });
   verifier(sansVersement.donnees.depense_id === null, 'Achat sans versement : aucune dépense tant que rien n’est versé');
   await aller('/depenses');
   await actionLigne(achat.donnees.reference, 'Supprimer');
@@ -1017,9 +940,36 @@ await etape('Dépenses : supprimer une dépense automatique (paiement, achat) av
   // Dépense saisie directement : suppression avec confirmation (déjà couverte plus haut) ; réservée au Super admin
 });
 
+await etape('Stock tenu par campement (21 nov. 2026)', async () => {
+  const campements = (await api('GET', '/campements/')).donnees.filter((c) => c.actif);
+  const [a, b] = campements;
+  const produit = (await api('POST', '/produits/', { nom: 'Produit E2E campements', unite: 'L', stock_minimum: 5, prix_unitaire: 100 })).donnees;
+  const mvt = { produit_id: produit.id, date: aujourdhui(), motif: 'Essai E2E' };
+  await api('POST', '/mouvements-stock/', { ...mvt, campement_id: a.id, type_mouvement: 'ENTREE', quantite: 40 });
+  await api('POST', '/mouvements-stock/', { ...mvt, campement_id: b.id, type_mouvement: 'ENTREE', quantite: 3 });
+  const refus = await api('POST', '/mouvements-stock/', { ...mvt, campement_id: b.id, type_mouvement: 'SORTIE', quantite: 4 });
+  verifier(refus.statut === 400 && String(refus.donnees.quantite).includes(`Stock insuffisant à ${b.nom}`), 'Sortie bornée par le stock du campement', String(refus.donnees.quantite));
+  await aller('/stock');
+  await pause(900);
+  let texte = await texteMain();
+  verifier(texte.includes('par campement') && texte.includes(`${a.nom} : 40`) && texte.includes(`${b.nom} : 3`), 'Stock : détail par campement sous le total', '');
+  verifier(texte.includes(`Produit E2E campements à ${b.nom}`), 'Alerte de stock : par campement (sous le seuil à B)');
+  await choisirFiltre(['Campement'], b.nom);
+  await pause(600);
+  texte = await texteMain();
+  const ligne = await page.evaluate(() => [...document.querySelectorAll('main table tbody tr')].map((x) => x.innerText).find((t) => t.includes('Produit E2E campements')) || '');
+  verifier(/(^|\s)3 L(\s|$)/.test(ligne) && !ligne.includes('43'), 'Filtre campement : stock du campement seul', ligne.replace(/\s+/g, ' '));
+  await cliquerBouton('Mouvement', { dansDialogue: false, exact: true });
+  await pause(400);
+  const champs = await page.evaluate(() => [...[...document.querySelectorAll('[role=dialog]')].pop().querySelectorAll('label')].map((l) => l.textContent.trim()));
+  verifier(champs[0]?.startsWith('Campement') && champs[1]?.startsWith('Produit'), 'Mouvement : le campement d’abord, puis le produit', champs.slice(0, 3).join(' | '));
+  await cliquerBouton('Annuler', { exact: true });
+  await api('DELETE', `/produits/${produit.id}/`);
+});
+
 await etape('Stock : supprimer un mouvement et un produit (avec ses mouvements)', async () => {
   const produit = (await api('POST', '/produits/', { nom: 'Produit E2E suppression', unite: 'kg', stock_minimum: 5, prix_unitaire: 200 })).donnees;
-  const mvt = { produit_id: produit.id, bloc_id: contexte.bloc.id, date: aujourdhui(), motif: 'Essai E2E' };
+  const mvt = { produit_id: produit.id, campement_id: contexte.bloc.campement_id, date: aujourdhui(), motif: 'Essai E2E' };
   const entree = (await api('POST', '/mouvements-stock/', { ...mvt, type_mouvement: 'ENTREE', quantite: 100 })).donnees;
   await api('POST', '/mouvements-stock/', { ...mvt, type_mouvement: 'SORTIE', quantite: 30 });
   await aller('/stock');
@@ -1027,7 +977,7 @@ await etape('Stock : supprimer un mouvement et un produit (avec ses mouvements)'
   await pause(500);
   await actionLigne('Produit E2E suppression', 'Supprimer');
   const texte = await dialogueTexte();
-  verifier(texte.includes('Le stock passera de 70 à 100'), 'Mouvement : la confirmation annonce le nouveau stock', texte.slice(0, 160).replace(/\n/g, ' '));
+  verifier(texte.includes(`Le stock à ${contexte.bloc.campement_nom} passera de 70 à 100`), 'Mouvement : la confirmation annonce le nouveau stock du campement', texte.slice(0, 160).replace(/\n/g, ' '));
   await ecran('14_confirmation_mouvement');
   await cliquerBouton('Supprimer', { exact: true });
   await attendreReseau();
@@ -1045,70 +995,52 @@ await etape('Stock : supprimer un mouvement et un produit (avec ses mouvements)'
     'Base : le produit est supprimé avec ses mouvements');
 });
 
-await etape('Bilan mensuel : dépenses par campement, bloc, catégorie et activité', async () => {
+await etape('Bilan mensuel : dépenses par campement, rubrique, catégorie et nature', async () => {
   await aller('/bilan');
   const donnees = (await api('GET', '/tableau-de-bord/')).donnees;
   const texte = await texteMain();
-  verifier(['Campement', 'Bloc', 'Catégorie', 'Activité'].every((t) => texte.includes(t)) && texte.includes('Répartition des dépenses'), 'Bilan : les quatre regroupements sont proposés');
+  verifier(['Campement', 'Rubrique', 'Catégorie', 'Nature'].every((t) => texte.includes(t)) && texte.includes('Répartition des dépenses'), 'Bilan : les quatre regroupements sont proposés');
   const lire = (a) => (a || []).map((x) => x.label || x.name);
-  for (const [onglet, cles, nom] of [['Campement', donnees.depensesParCampement.filter((c) => c.value > 0), 'campement'], ['Bloc', donnees.depensesParBloc, 'bloc'],
-    ['Catégorie', donnees.depensesParCategorie, 'catégorie'], ['Activité', donnees.depensesParActivite, 'activité']]) {
+  for (const [onglet, cles, nom] of [['Campement', donnees.depensesParCampement.filter((c) => c.value > 0), 'campement'], ['Rubrique', donnees.depensesParRubrique, 'rubrique'],
+    ['Catégorie', donnees.depensesParCategorie, 'catégorie'], ['Nature', donnees.depensesParActivite, 'nature']]) {
     await page.evaluate((o) => [...document.querySelectorAll('[role=tab]')].find((b) => b.textContent.trim() === o)?.click(), onglet);
     await pause(350);
     const t = await texteMain();
     const attendus = lire(cles).slice(0, 3);
     verifier(attendus.length > 0 && attendus.every((n) => t.includes(n)), `Bilan : répartition par ${nom} conforme à l’API`, attendus.join(' | '));
   }
-  verifier(donnees.depensesParActivite.some((a) => a.name === 'Hors travaux') || donnees.depensesParActivite.length > 0, 'Bilan : les dépenses sont rattachées à l’activité de leur travail');
-  const total = donnees.depensesParBloc.reduce((t, b) => t + b.value, 0);
-  verifier(Math.abs(total - donnees.kpis.totalDepenses) < 1, 'Bilan : la répartition par bloc totalise les dépenses du mois', `${total} / ${donnees.kpis.totalDepenses}`);
+  verifier(donnees.depensesParActivite.every((a) => ['Hors travaux', 'Travaux des campements'].includes(a.name)), 'Bilan : dépenses rangées en travaux des campements ou hors travaux');
+  for (const [cles, nom] of [[donnees.depensesParRubrique, 'rubrique'], [donnees.depensesParCampement, 'campement']]) {
+    const total = cles.reduce((t, b) => t + b.value, 0);
+    verifier(Math.abs(total - donnees.kpis.totalDepenses) < 1, `Bilan : la répartition par ${nom} totalise les dépenses du mois`, `${total} / ${donnees.kpis.totalDepenses}`);
+  }
+  verifier(!('depensesParBloc' in donnees), 'Bilan : plus de répartition par bloc (tout se rattache au campement)');
   await ecran('15_bilan_repartition');
-});
-
-await etape('Travaux : lien vers la rémunération (Salaires)', async () => {
-  await aller('/travaux');
-  await page.evaluate(() => [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes('Équipe E2E Ouvertures')).click());
-  await pause(800);
-  await cliquerBouton('Rémunération', {});
-  await page.waitForFunction(() => location.pathname === '/salaires', { timeout: 10000 });
-  await pause(1500);
-  const fiche = await dialogueTexte();
-  verifier(fiche.includes('OUVERTURES') && fiche.includes('Total dû'), 'Travail → « Rémunération » ouvre la fiche de la rémunération dans Salaires');
-  await cliquerBouton('Fermer', { exact: true });
-});
-
-await etape('Rémunérations : plus de modification directe', async () => {
-  await aller('/salaires');
-  const boutonsModifier = await page.evaluate(() => [...document.querySelectorAll('main table tbody tr button')].filter((b) => (b.getAttribute('aria-label') || '') === 'Modifier').length);
-  verifier(boutonsModifier === 0, 'Rémunérations : aucun bouton « Modifier » dans la liste', String(boutonsModifier));
-  await page.evaluate(() => [...document.querySelectorAll('main table tbody tr')].find((x) => x.offsetParent).click());
-  await pause(700);
-  const fiche = await dialogueTexte();
-  const aModifier = await page.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].some((b) => b.textContent.trim() === 'Modifier'));
-  verifier(fiche.includes('Montants') && !aModifier, 'Fiche rémunération : pas de « Modifier »');
-  await cliquerBouton('Fermer', { exact: true });
-  const salaire = (await api('GET', '/salaires/')).donnees[0];
-  const patch = await api('PATCH', `/salaires/${salaire.id}/`, { montant_brut: 1 });
-  const put = await api('PUT', `/salaires/${salaire.id}/`, { montant_brut: 1 });
-  verifier(patch.statut === 405 && put.statut === 405, 'API : modification (PATCH, PUT) d’une rémunération refusée (405)', `${patch.statut} ${put.statut}`);
 });
 
 await etape('Tri : le plus récent d’abord (API et écran)', async () => {
   const categorie = (await api('GET', '/categories-depenses/')).donnees.find((c) => !c.systeme && c.actif);
-  const premiere = (await api('POST', '/depenses/', { designation: 'Tri E2E A (date récente)', categorie_id: categorie.id, bloc_id: contexte.bloc.id, date: aujourdhui(), montant_total: 1000 })).donnees;
-  const seconde = (await api('POST', '/depenses/', { designation: 'Tri E2E B (date ancienne, saisie après)', categorie_id: categorie.id, bloc_id: contexte.bloc.id, date: '2025-01-15', montant_total: 2000 })).donnees;
+  const premiere = (await api('POST', '/depenses/', { designation: 'Tri E2E A (date récente)', categorie_id: categorie.id, campement_id: contexte.bloc.campement_id, date: aujourdhui(), montant_total: 1000 })).donnees;
+  const seconde = (await api('POST', '/depenses/', { designation: 'Tri E2E B (date ancienne, saisie après)', categorie_id: categorie.id, campement_id: contexte.bloc.campement_id, date: '2025-01-15', montant_total: 2000 })).donnees;
   const liste = (await api('GET', '/depenses/')).donnees;
   verifier(liste[0].id === seconde.id && liste[1].id === premiere.id, 'Dépenses : la dernière saisie est en tête, même avec une date d’opération plus ancienne', `${liste[0].designation}`);
   await aller('/depenses');
   const premiereLigne = await page.evaluate(() => [...document.querySelectorAll('main table tbody tr')].find((x) => x.offsetParent)?.innerText || '');
-  verifier(premiereLigne.includes('Tri E2E B'), 'Dépenses : la première ligne affichée est la plus récemment créée', premiereLigne.slice(0, 60).replace(/\n/g, ' '));
+  // Par défaut, seul le mois en cours est affiché (19 nov. 2026) : B (janvier 2025) n'apparaît pas, A est en tête
+  verifier(premiereLigne.includes('Tri E2E A') && !(await texteMain()).includes('Tri E2E B'),
+    'Dépenses : mois en cours par défaut, la plus récemment créée en tête', premiereLigne.slice(0, 60).replace(/\n/g, ' '));
+  await choisirFiltre(['Période', 'Mois en cours'], 'Toutes les périodes');
+  await attendreReseau();
+  await pause(600);
+  const premiereToutes = await page.evaluate(() => [...document.querySelectorAll('main table tbody tr')].find((x) => x.offsetParent)?.innerText || '');
+  verifier(premiereToutes.includes('Tri E2E B'), 'Dépenses : « Toutes les périodes » → la dernière saisie est en tête', premiereToutes.slice(0, 60).replace(/\n/g, ' '));
   const non_tries = [];
-  for (const ressource of ['plantations', 'campements', 'blocs', 'personnes', 'travaux', 'depenses', 'salaires', 'paiements-salaire', 'produits',
-    'mouvements-stock', 'achats-particuliers', 'particuliers', 'categories-depenses', 'utilisateurs']) {
+  for (const ressource of ['plantations', 'campements', 'blocs', 'travaux', 'depenses', 'paiements-campement', 'produits',
+    'mouvements-stock', 'achats-particuliers', 'particuliers', 'categories-depenses']) {
     const ids = ((await api('GET', `/${ressource}/`)).donnees || []).map((x) => x.id);
     if (!ids.every((v, i) => i === 0 || ids[i - 1] > v)) non_tries.push(ressource);
   }
-  verifier(non_tries.length === 0, 'API : toutes les listes sont triées du plus récent au plus ancien', non_tries.join(', ') || '14 listes');
+  verifier(non_tries.length === 0, 'API : toutes les listes sont triées du plus récent au plus ancien', non_tries.join(', ') || '11 listes');
   const activites = (await api('GET', '/types-travaux/')).donnees.map((a) => a.libelle);
   verifier(activites[0] === 'OUVERTURES' && activites[activites.length - 1] === 'AUTRE', 'Activités : l’ordre métier fixé est conservé (exception documentée)');
   for (const d of [premiere, seconde]) await api('DELETE', `/depenses/${d.id}/`);
@@ -1125,13 +1057,13 @@ await etape('Dépenses : filtre de période (écran et API)', async () => {
   const sommeApi = async (params) => (await api('GET', `/depenses/${params}`)).donnees.reduce((t, d) => t + d.montant_total, 0);
   const formate = (n) => espaces(new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(n));
   const totalTout = await sommeApi('');
-  verifier(await kpiContient(formate(totalTout)), 'Dépenses : sans filtre, total = toutes les dépenses', formate(totalTout));
   const d = new Date();
   const debutMois = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
   const finMois = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()).padStart(2, '0')}`;
-  await choisirFiltre('Période', 'Période en cours');
   const totalCourant = await sommeApi(`?date_debut=${debutMois}&date_fin=${finMois}`);
-  verifier(await kpiContient(formate(totalCourant)), 'Dépenses : « Période en cours » → total du mois courant (API)', formate(totalCourant));
+  verifier(await kpiContient(formate(totalCourant)), 'Dépenses : à l’ouverture, total du mois en cours seulement (API)', formate(totalCourant));
+  await choisirFiltre(['Période', 'Mois en cours'], 'Toutes les périodes');
+  verifier(await kpiContient(formate(totalTout)), 'Dépenses : « Toutes les périodes » → total de toutes les dépenses', formate(totalTout));
   await choisirFiltre(['Période', 'Mois précédent'], 'Mois précédent');
   const dp = new Date(d.getFullYear(), d.getMonth() - 1, 1);
   const debutPrec = `${dp.getFullYear()}-${String(dp.getMonth() + 1).padStart(2, '0')}-01`;
@@ -1150,11 +1082,11 @@ await etape('Dépenses : filtre de période (écran et API)', async () => {
   const lignesPeriode = await page.evaluate(() => [...document.querySelectorAll('main table tbody tr')].filter((x) => x.offsetParent).length);
   const dansPeriode = (await api('GET', '/depenses/?date_debut=2025-09-01&date_fin=2025-09-30')).donnees.length;
   verifier(lignesPeriode === Math.min(dansPeriode, 10), 'Dépenses : les lignes affichées correspondent à la période (page de 10)', `${lignesPeriode} / ${dansPeriode}`);
-  await page.type('main input[aria-label="Rechercher une dépense..."]', 'Salaire');
+  await page.type('main input[aria-label="Rechercher une dépense..."]', 'Paiement');
   await pause(900);
   await attendreReseau();
   const lignesRecherche = await page.evaluate(() => [...document.querySelectorAll('main table tbody tr')].filter((x) => x.offsetParent).map((x) => x.innerText));
-  verifier(lignesRecherche.length > 0 && lignesRecherche.every((t) => /Salaire|Avance/.test(t)), 'Dépenses : la recherche se combine à la période', String(lignesRecherche.length));
+  verifier(lignesRecherche.length > 0 && lignesRecherche.every((t) => /Paiement/.test(t)), 'Dépenses : la recherche se combine à la période', String(lignesRecherche.length));
   await page.evaluate(() => { const c = document.querySelector('main input[aria-label="Rechercher une dépense..."]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(c, ''); c.dispatchEvent(new Event('input', { bubbles: true })); });
   // Dates incohérentes : message, aucune requête invalide
   await regler('input[aria-label="Date de début"]', '2025-10-31');
@@ -1164,19 +1096,7 @@ await etape('Dépenses : filtre de période (écran et API)', async () => {
   // Réinitialiser
   await cliquerBouton('Réinitialiser', { dansDialogue: false });
   await attendreReseau();
-  verifier(await kpiContient(formate(totalTout)), 'Dépenses : « Réinitialiser » rétablit toutes les périodes', formate(totalTout));
-  // Période et rémunérations
-  await aller('/salaires');
-  await choisirFiltre('Période', 'Période personnalisée');
-  await regler('input[aria-label="Date de début"]', '2025-09-01');
-  await regler('input[aria-label="Date de fin"]', '2025-09-30');
-  await pause(1200);
-  await attendreReseau();
-  const salairesSept = (await api('GET', '/salaires/?date_debut=2025-09-01&date_fin=2025-09-30')).donnees.filter((x) => x.statut !== 'ANNULEE');
-  const dusSept = salairesSept.reduce((t, x) => t + x.montant_du, 0);
-  await page.waitForFunction((t) => document.querySelector('main').innerText.replace(/[\u202f\u00a0\s]+/g, ' ').includes(t), { timeout: 8000 }, formate(dusSept)).catch(() => undefined);
-  verifier((await texteMain()).replace(/\s+/g, ' ').includes(formate(dusSept)), 'Salaires : le filtre de période recalcule les indicateurs', formate(dusSept));
-  verifier(!/Origine/.test(await texteMain()), 'Salaires : plus de filtre « Origine »');
+  verifier(await kpiContient(formate(totalCourant)), 'Dépenses : « Réinitialiser » revient au mois en cours', formate(totalCourant));
 });
 
 // ------------------------------------------------------------------ Mobile et thème sombre
@@ -1207,12 +1127,13 @@ await etape('Accessibilité : le focus clavier reste dans la fenêtre ouverte', 
 
 await etape('Affichage mobile', async () => {
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
-  await aller('/salaires');
+  await aller('/bilan');
+  await pause(1200);
   const debord = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  verifier(debord <= 1, 'Mobile : pas de débordement horizontal (Salaires)', `${debord}px`);
-  await ecran('10_mobile_salaires', true);
+  verifier(debord <= 1, 'Mobile : pas de débordement horizontal (Bilan mensuel)', `${debord}px`);
+  await ecran('10_mobile_bilan', true);
   await aller('/travaux');
-  await cliquerBouton('Nouveau travail', { dansDialogue: false });
+  await cliquerBouton('Nouvelle saisie', { dansDialogue: false });
   await ecran('11_mobile_travail_formulaire');
   await cliquerBouton('Annuler', { exact: true });
   await page.click('button[aria-label="Ouvrir le menu"]');
@@ -1225,10 +1146,11 @@ await etape('Thème sombre', async () => {
   await aller('/parametres');
   await cliquerBouton('Sombre', { exact: true, dansDialogue: false });
   await pause(300);
-  await aller('/salaires');
+  await aller('/bilan');
+  await pause(1200);
   const theme = await page.evaluate(() => document.documentElement.dataset.theme);
   verifier(theme === 'dark', 'Thème sombre appliqué', theme);
-  await ecran('13_salaires_sombre');
+  await ecran('13_bilan_sombre');
   await aller('/parametres');
   await cliquerBouton('Clair', { exact: true, dansDialogue: false });
   await pause(300);
@@ -1241,45 +1163,14 @@ await etape('Travaux : affichage du tableau', async () => {
   await ecran('14_travaux');
 });
 
-// ================================================================== Superviseur
-await etape('Superviseur : droits', async () => {
+// ================================================================== Compte unique : sécurité de la session
+await etape('Compte unique : ancien compte de responsable refusé ; sécurité de la session', async () => {
   await api('POST', '/auth/logout/');
-  await connexion('k.jean@allakro.com', 'Superviseur@2025');
-  await aller('/travaux');
-  await page.evaluate(() => document.querySelector('table tbody tr button[aria-label="Plus d\'actions"]')?.click());
-  await pause(300);
-  const elementsMenu = await page.evaluate(() => [...document.querySelectorAll('[role=menu] [role=menuitem]')].map((x) => x.textContent.trim()));
-  verifier(elementsMenu.length > 0 && !elementsMenu.includes('Supprimer'), 'Superviseur : pas de « Supprimer » dans le menu des travaux', elementsMenu.join(' | '));
-  await page.keyboard.press('Escape');
-  const refus = await api('DELETE', `/travaux/${contexte.travailSeul.id}/`);
-  verifier(refus.statut === 403 || refus.statut === 404, 'API : suppression refusée au superviseur (403, ou 404 hors de son campement)', String(refus.statut));
-  const menu = await page.evaluate(() => document.querySelector('aside nav').innerText);
-  verifier(!menu.includes('Administration') && menu.includes('Paramètres'), 'Superviseur : pas d’Administration, Paramètres visible');
-
-  // Périmètre : un superviseur ne voit que le campement de sa fiche (Jean Kouassi : Campement Nord)
+  // L'ancien compte de responsable de la démonstration n'existe plus : seul le Superviseur se connecte
+  const ancien = await api('POST', '/auth/login/', { username: 'k.jean@allakro.com', password: 'Superviseur@2025' });
+  verifier(ancien.statut === 401, 'Ancien compte de responsable : connexion refusée', String(ancien.statut));
+  await connexion('admin@allakro.com', 'Allakro@2025');
   const moi = (await api('GET', '/auth/me/')).donnees;
-  const camps = (await api('GET', '/campements/')).donnees;
-  verifier(camps.length === 1, 'Superviseur : un seul campement visible (le sien)', camps.map((c) => c.nom).join(','));
-  const tousBlocs = (await api('GET', '/blocs/')).donnees;
-  verifier(tousBlocs.length > 0 && tousBlocs.every((b) => b.campement_id === camps[0].id), 'Superviseur : seuls les blocs de son campement', String(tousBlocs.length));
-  const depenses = (await api('GET', '/depenses/')).donnees;
-  verifier(depenses.every((d) => d.campement_id === camps[0].id), 'Superviseur : seules les dépenses de son campement', String(depenses.length));
-  verifier((await api('GET', '/tableau-de-bord/?campement_id=999999')).statut === 403, 'Superviseur : tableau de bord d’un autre campement refusé (403)');
-  verifier((await api('GET', '/rapport/?campement_id=999999')).statut === 403, 'Superviseur : rapport d’un autre campement refusé (403)');
-  verifier((await api('POST', '/plantations/', { nom: 'Pirate', superficie: 1 })).statut === 403, 'Superviseur : création de plantation refusée (403)');
-  verifier((await api('POST', '/campements/', { nom: 'Pirate', plantation_id: camps[0].plantation_id, superficie: 0, responsable_id: moi.personne_id })).statut === 403,
-    'Superviseur : création de campement refusée (403)');
-  // Un responsable crée les blocs de SON campement et y enregistre des personnes (au niveau du campement)
-  const blocSup = await api('POST', '/blocs/', { nom: 'Bloc Responsable E2E', campement_id: camps[0].id, superficie: 1, nombre_plantes: 10 });
-  verifier(blocSup.statut === 201, 'Responsable : création d’un bloc dans son campement', String(blocSup.statut));
-  const ouvrierSup = await api('POST', '/personnes/', { nom: 'OuvrierE2E', prenom: 'Resp', telephone: '07 90 90 90 90', fonction_libelle: 'Manœuvre', campement_id: camps[0].id });
-  verifier(ouvrierSup.statut === 201 && !ouvrierSup.donnees.bloc_id && ouvrierSup.donnees.campement_id === camps[0].id,
-    'Responsable : ouvrier enregistré au niveau du campement (sans bloc)', String(ouvrierSup.statut));
-  verifier((await api('GET', '/utilisateurs/')).statut === 403 && (await api('GET', '/journal/')).statut === 403, 'Superviseur : utilisateurs et journal refusés (403)');
-  // Pages de structure en lecture seule
-  await aller('/plantations');
-  const boutons = await page.evaluate(() => [...document.querySelectorAll('main button')].map((b) => b.textContent.trim()).filter((t) => /^Nouvelle plantation/.test(t)));
-  verifier(boutons.length === 0, 'Superviseur : pas de bouton « Nouvelle plantation »');
   // Sécurité du navigateur : le jeton de session n'est pas lisible par les scripts de la page
   const lisibles = await page.evaluate(() => document.cookie);
   verifier(!/allakro_access|allakro_refresh/.test(lisibles), 'Cookies de session httpOnly : invisibles pour JavaScript', lisibles.replace(/csrftoken=[^;]*/, 'csrftoken=…'));
@@ -1295,7 +1186,7 @@ await etape('Superviseur : droits', async () => {
   // Déconnexion : le jeton est révoqué, la session ne revient pas
   await api('POST', '/auth/logout/');
   verifier((await api('GET', '/auth/me/')).statut === 401, 'Après déconnexion, la session est refusée (401)');
-  verifier(moi.role === 'superviseur', 'Compte superviseur confirmé');
+  verifier(moi.role === 'big_boss', 'Compte Superviseur confirmé avant déconnexion');
 });
 
 // ================================================================== Limitation des tentatives de connexion

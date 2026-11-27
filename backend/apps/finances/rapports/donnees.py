@@ -6,21 +6,24 @@ from django.db.models import Count, DecimalField, Q, Sum, Value
 from django.db.models.functions import Coalesce, TruncMonth
 from django.utils import timezone
 
+from apps.core import formats
 from apps.accounts.models import Journal
 from apps.achats.models import AchatParticulier, PaiementAchat
 from apps.core.models import Bloc, Campement
-from apps.core.utils import parse_periode, periode_of, shift_periode
+from apps.core.unites import nom_unite
+from apps.core.utils import parse_periode, periode_courante, periode_of, shift_periode
 from apps.exploitation.models import Travail
 from apps.stock.models import MouvementStock, Produit
 
-from ..calculs import STATUTS_REMUNERATION, annoter_salaires, statut_paiement, statut_remuneration
-from ..models import Depense, PaiementSalaire
+from ..calculs import statut_paiement
+from .. import campements as regles_campements
+from ..models import CategorieDepense, Depense, PaiementCampement, TypePaiement
 from ..tableau_de_bord import MOIS_COURTS, periodes_disponibles
 
 ZERO = Decimal('0')
 ZERO_SQL = Value(ZERO, output_field=DecimalField(max_digits=15, decimal_places=2))
 STATUTS_PAIEMENT = {'PAYEE': 'Payée', 'PARTIELLE': 'Partiellement payée', 'NON_PAYEE': 'Non payée'}  # achats (règlement du vendeur)
-STATUTS_DEPENSE = {'PAYEE': 'Payée', 'AVANCE': 'Avance'}
+STATUTS_DEPENSE = {'PAYEE': 'Payée', 'AVANCE': 'Payée en partie', 'A_PAYER': 'À payer'}
 
 
 @dataclass
@@ -79,21 +82,28 @@ class Synthese:
     evolution: list = field(default_factory=list)     # [(libellé du mois, montant)]
 
 
-COLONNES_LIEU = [Colonne('Campement'), Colonne('Responsable du campement'), Colonne('Bloc', 'code')]
+# Dépenses, achats et stock se rattachent au campement (19 nov. 2026) ; seuls les travaux gardent leur bloc
+COLONNES_LIEU = [Colonne('Campement'), Colonne('Responsable du campement')]
+COLONNES_LIEU_TRAVAIL = [*COLONNES_LIEU, Colonne('Bloc')]
+TOUS_LES_CAMPEMENTS = 'Tous les campements'
 
 
-def lieu(bloc=None, campement=None):
-    """Campement, responsable du campement et bloc d'une ligne : chaque donnée est rattachée à son lieu."""
-    campement = bloc.campement if bloc is not None else campement
-    responsable = campement.responsable.nom_complet if campement is not None and campement.responsable_id else ''
-    return [campement.nom if campement is not None else '', responsable, bloc.code if bloc is not None else '']
+def lieu(campement):
+    """Campement et responsable d'une ligne ; sans campement : prévision commune à tous les campements."""
+    if campement is None:
+        return [TOUS_LES_CAMPEMENTS, '']
+    return [campement.nom, campement.responsable.nom_complet if campement.responsable_id else '']
+
+
+def lieu_travail(bloc):
+    return [*lieu(bloc.campement), bloc.nom]
 
 
 def activite_de(depense):
-    """Activité du travail dont la dépense est le paiement d'un salaire ; sinon « Hors travaux »."""
-    paiement = getattr(depense, 'paiement_salaire', None)
-    travail = paiement.salaire.travail if paiement is not None else None
-    return travail.activite_libelle if travail is not None else 'Hors travaux'
+    """Nature d'une dépense : travaux des campements (saisies d'activité), sinon « Hors travaux » (achats, charges…)."""
+    if depense.travail_id:
+        return 'Travaux des campements'
+    return 'Hors travaux'
 
 
 def part(montant, total):
@@ -106,42 +116,145 @@ def somme(queryset, champ):
 
 # --- Feuilles de détail ---
 
+def situation_campements(p):
+    """Dû, payé, reste des périodes précédentes et reste à payer des campements du périmètre : même calcul que le bilan."""
+    return regles_campements.situation_groupe([c.pk for c in campements_du_perimetre(p)], p.debut, p.fin)
+
+
+def campements_du_perimetre(p):
+    """Campements concernés par le rapport (celui choisi, ceux du responsable, ou tous)."""
+    if p.campement:
+        return [p.campement]
+    if p.campements:
+        return list(p.campements)
+    return list(Campement.objects.select_related('responsable').order_by('nom', 'pk'))
+
+
+def feuille_etat_campements(p):
+    """État par campement (refonte client) : une ligne par bloc et activité du mois, puis la situation de chaque campement."""
+    periode = p.periode or periode_courante()
+    lignes, situations = [], []
+    for campement in campements_du_perimetre(p):
+        for l in regles_campements.lignes_etat(campement, periode):
+            if p.bloc and l['bloc_id'] != p.bloc.pk:
+                continue
+            prix = ' et '.join(formats.nombre(x) for x in l['prix_unitaire'])
+            lignes.append([campement.nom, l['bloc_nom'], l['superficie'], l['nombre_plantes'], l['activite'],
+                           l['quantite'], nom_unite(l['unite']), prix, l['montant']])
+        s = regles_campements.situation(campement, periode)
+        situations.append([campement.nom, campement.responsable.nom_complet if campement.responsable_id else '',
+                           s['du_mois'], s['paye_mois'], s['reste_precedent'], s['reste']])
+    colonnes = [Colonne('Campement'), Colonne('Bloc'), Colonne('Superficie (ha)', 'quantite'), Colonne('Plants', 'entier'),
+                Colonne('Activité'), Colonne('Quantité', 'quantite'), Colonne('Unité', 'code'), Colonne('Prix unitaire (FCFA)'),
+                Colonne('Total (FCFA)', 'montant', 'somme')]
+    colonnes_situation = [Colonne('Campement'), Colonne('Responsable du campement'), Colonne('Dû du mois', 'montant', 'somme'),
+                          Colonne('Payé dans le mois', 'montant', 'somme'), Colonne('Reste des mois précédents', 'montant', 'somme'),
+                          Colonne('Reste à payer', 'montant', 'somme')]
+    return Feuille('État par campement', f"État par campement — {libelle_periode_simple(periode)}",
+                   "Travaux du mois par bloc et activité (total = quantité × prix unitaire), puis ce qui est dû, payé et reste à payer.",
+                   [Tableau(colonnes, lignes, titre='Travaux du mois', vide='Aucune saisie ce mois-ci.'),
+                    Tableau(colonnes_situation, situations, titre='Situation des campements',
+                            note="Un reste non payé est reporté de mois en mois : reste = reste des mois précédents + dû du mois − payé.")],
+                   'operations')
+
+
+def feuille_tableau_blocs(p):
+    """
+    Même présentation que la feuille du client : par campement, une ligne par bloc et une colonne par activité du mois
+    (montant). L'en-tête d'une activité rappelle son prix quand il est unique (ex. « RABATAGE (20 F/plant) »).
+    """
+    periode = p.periode or periode_courante()
+    tableaux = []
+    for campement in campements_du_perimetre(p):
+        lignes_etat = [l for l in regles_campements.lignes_etat(campement, periode)]
+        if not lignes_etat:
+            continue
+        activites = []
+        for l in lignes_etat:
+            if l['activite'] not in activites:
+                activites.append(l['activite'])
+
+        def entete(activite):
+            prix = {(x, l['unite']) for l in lignes_etat if l['activite'] == activite for x in l['prix_unitaire']}
+            if len(prix) != 1:
+                return activite
+            (montant, unite), = prix
+            return f"{activite} ({formats.prix(montant, unite)})"
+
+        blocs = {}
+        for l in lignes_etat:
+            ligne = blocs.setdefault(l['bloc_id'], {'nom': l['bloc_nom'], 'superficie': l['superficie'],
+                                                    'plants': l['nombre_plantes'], 'montants': {}})
+            ligne['montants'][l['activite']] = ligne['montants'].get(l['activite'], ZERO) + l['montant']
+        lignes = [[b['nom'], b['superficie'], b['plants'], *[b['montants'].get(a) for a in activites],
+                   sum(b['montants'].values(), ZERO)] for b in blocs.values()]
+        colonnes = [Colonne('Bloc'), Colonne('Superficie (ha)', 'quantite'), Colonne('Plants', 'entier'),
+                    *[Colonne(entete(a), 'montant', 'somme') for a in activites], Colonne('Total (FCFA)', 'montant', 'somme')]
+        responsable = campement.responsable.nom_complet if campement.responsable_id else ''
+        tableaux.append(Tableau(colonnes, lignes, titre=f"{campement.nom}{f' — {responsable}' if responsable else ''}",
+                                libelle_total='Total du campement'))
+    if not tableaux:
+        tableaux = [Tableau([Colonne('Bloc')], [], vide='Aucune saisie ce mois-ci.')]
+    return Feuille('Tableau par bloc', f"Tableau par bloc — {libelle_periode_simple(periode)}",
+                   "Présentation de la feuille de suivi : une ligne par bloc, une colonne par activité (montant du mois).",
+                   tableaux, 'operations')
+
+
+def feuille_paiements_campements(p):
+    ids = [c.pk for c in campements_du_perimetre(p)]
+    paiements = p.sur_periode(PaiementCampement.objects.filter(campement_id__in=ids, annule=False).select_related('campement'),
+                              'date_paiement').order_by('date_paiement', 'id')
+    modes = dict(TypePaiement.choices)
+    lignes = [[x.date_paiement, x.campement.nom, x.beneficiaire_nom, x.montant,
+               modes.get(x.type_paiement, x.type_paiement), x.reference] for x in paiements]
+    colonnes = [Colonne('Date', 'date'), Colonne('Campement'), Colonne('Versé à (responsable)'),
+                Colonne('Montant (FCFA)', 'montant', 'somme'), Colonne('Mode de paiement'), Colonne('Référence', 'code')]
+    return Feuille('Paiements campements', 'Paiements des campements',
+                   "Paiements versés aux responsables de campement (chacun a son reçu) : ils règlent les travaux.",
+                   [Tableau(colonnes, lignes)], 'personnel')
+
+
+def libelle_periode_simple(periode):
+    from apps.core.validators import libelle_periode
+    return libelle_periode(periode)
+
+
 def feuille_depenses(p):
     depenses = p.sur_periode(p.filtrer(
-        Depense.objects.select_related('categorie', 'campement__responsable', 'bloc__campement__responsable',
-                                       'achat_particulier', 'paiement_salaire')), 'date_depense')
+        Depense.objects.select_related('categorie', 'campement__responsable', 'achat_particulier', 'paiement_campement')),
+        'date_depense')
     lignes = []
     for d in depenses.order_by('date_depense', 'id'):
         achat = getattr(d, 'achat_particulier', None)
-        paiement = getattr(d, 'paiement_salaire', None)
-        source = f"Achat {achat.reference}" if achat else (f"Salaire {paiement.numero}" if paiement else 'Saisie directe')
+        source = f"Achat à {achat.particulier}" if achat else ("Saisie d'activité" if d.travail_id else 'Saisie directe')
         lignes.append([
-            d.date_depense, d.date_depense, d.designation, d.categorie.libelle, activite_de(d), *lieu(d.bloc, d.campement),
+            d.date_depense, d.date_depense, d.designation, d.categorie.libelle, d.categorie.get_rubrique_display(),
+            activite_de(d), *lieu(d.campement),
             d.quantite, d.unite, d.prix_unitaire, d.montant_total, STATUTS_DEPENSE.get(d.statut, d.statut), source,
         ])
     colonnes = [
         Colonne('Date', 'date'), Colonne('Période', 'mois'), Colonne('Désignation', 'long'), Colonne('Catégorie'),
-        Colonne('Activité'), *COLONNES_LIEU, Colonne('Quantité', 'quantite'), Colonne('Unité', 'code'),
+        Colonne('Rubrique'), Colonne('Activité'), *COLONNES_LIEU, Colonne('Quantité', 'quantite'), Colonne('Unité', 'code'),
         Colonne('Prix unitaire', 'montant'), Colonne('Montant (FCFA)', 'montant', 'somme'),
         Colonne('Statut', 'statut'), Colonne('Source'),
     ]
-    return Feuille('Dépenses', 'Dépenses', "Toutes les dépenses, y compris celles créées par les achats aux particuliers.",
+    return Feuille('Dépenses', 'Dépenses', "Toutes les dépenses : travaux des campements (une par saisie), achats aux particuliers, charges et prévisions.",
                    [Tableau(colonnes, lignes)], 'finances')
 
 
 def feuille_achats(p):
     achats = p.sur_periode(p.filtrer(
-        AchatParticulier.objects.select_related('particulier', 'campement__responsable', 'bloc__campement__responsable')
+        AchatParticulier.objects.select_related('particulier', 'campement__responsable')
         .annotate(paye=Coalesce(Sum('paiements__montant'), ZERO_SQL))), 'date_achat')
     lignes = []
     for a in achats.order_by('date_achat', 'id'):
         lignes.append([
-            a.reference, a.date_achat, str(a.particulier), a.particulier.telephone, a.designation, a.poids,
+            a.date_achat, str(a.particulier), a.particulier.telephone, a.designation, a.poids,
             a.unite_poids, a.prix_unitaire, a.montant_total, a.paye, max(a.montant_total - a.paye, ZERO),
-            STATUTS_PAIEMENT[statut_paiement(a.montant_total, a.paye)], *lieu(a.bloc, a.campement),
+            STATUTS_PAIEMENT[statut_paiement(a.montant_total, a.paye)], *lieu(a.campement),
         ])
     colonnes = [
-        Colonne('Référence', 'code'), Colonne('Date', 'date'), Colonne('Vendeur'), Colonne('Téléphone', 'code'),
+        Colonne('Date', 'date'), Colonne('Vendeur'), Colonne('Téléphone', 'code'),
         Colonne('Produit', 'long'), Colonne('Poids / Qté', 'quantite'), Colonne('Unité', 'code'),
         Colonne('Prix unitaire', 'montant'), Colonne('Montant (FCFA)', 'montant', 'somme'),
         Colonne('Payé', 'montant', 'somme'), Colonne('Reste à payer', 'montant', 'somme'),
@@ -152,133 +265,78 @@ def feuille_achats(p):
                    [Tableau(colonnes, lignes)], 'finances')
 
 
-def feuille_remunerations(p):
-    salaires = annoter_salaires(p.salaires().select_related(
-        'personne__campement__responsable', 'bloc__campement__responsable', 'travail__type_travail',
-        'travail__equipe')).order_by('date_debut', 'personne__nom', 'personne__prenom')
-    lignes = []
-    for s in salaires:
-        statut = statut_remuneration(s, s.montant_paye)
-        travail = s.travail
-        lignes.append([
-            s.date_debut, s.libelle, 'Travail' if travail else 'Manuelle', travail.activite_libelle if travail else '',
-            *lieu(s.bloc, s.personne.campement), s.personne.matricule, s.personne.nom_complet,
-            travail.equipe.nom if travail and travail.equipe_id else '', s.montant_brut, s.montant_ponction, s.montant_net,
-            s.montant_paye, ZERO if statut == 'ANNULEE' else max(s.montant_net - s.montant_paye, ZERO),
-            STATUTS_REMUNERATION[statut], s.date_dernier_paiement,
-        ])
-    colonnes = [
-        Colonne('Date', 'date'), Colonne('Rémunération', 'long'), Colonne('Origine'), Colonne('Activité'),
-        *COLONNES_LIEU, Colonne('Matricule', 'code'), Colonne('Titulaire (chef ou personne)'), Colonne('Équipe'),
-        Colonne('Brut', 'montant', 'somme'), Colonne('Ponction', 'montant', 'somme'), Colonne('Net dû', 'montant', 'somme'),
-        Colonne('Payé', 'montant', 'somme'), Colonne('Reste à payer', 'montant', 'somme'), Colonne('Statut', 'statut'),
-        Colonne('Dernier paiement', 'date'),
-    ]
-    return Feuille('Rémunérations', 'Rémunérations (salaires)',
-                   "Rémunérations générées par les travaux et rémunérations manuelles : net = brut − ponction.",
-                   [Tableau(colonnes, lignes)], 'personnel')
-
-
-def feuille_paiements(p):
-    paiements = PaiementSalaire.objects.filter(salaire__in=p.salaires(), annule=False).select_related(
-        'beneficiaire', 'salaire__personne__campement__responsable', 'salaire__bloc__campement__responsable',
-        'salaire__travail__type_travail', 'salaire__travail__equipe',
-    ).order_by('date_paiement', 'id')
-    modes = dict(PaiementSalaire.TypePaiement.choices)
-    lignes = []
-    for paiement in paiements:
-        salaire = paiement.salaire
-        travail = salaire.travail
-        beneficiaire = paiement.beneficiaire or salaire.personne
-        en_equipe = bool(travail and travail.equipe_id)
-        if en_equipe:
-            versement = "Via le chef d'équipe" if beneficiaire.pk == salaire.personne_id else 'Via un membre'
-        else:
-            versement = 'Direct'
-        lignes.append([
-            paiement.numero, paiement.date_paiement, beneficiaire.nom_complet, beneficiaire.matricule, salaire.libelle,
-            *lieu(salaire.bloc, salaire.personne.campement), paiement.montant, modes.get(paiement.type_paiement, paiement.type_paiement),
-            'Avance' if paiement.est_avance else 'Paiement', versement, paiement.reference,
-        ])
-    colonnes = [
-        Colonne('N° reçu', 'code'), Colonne('Date', 'date'), Colonne('Bénéficiaire'), Colonne('Matricule', 'code'),
-        Colonne('Rémunération', 'long'), *COLONNES_LIEU, Colonne('Montant (FCFA)', 'montant', 'somme'),
-        Colonne('Mode de paiement'), Colonne('Nature'), Colonne('Versement'), Colonne('Référence', 'code'),
-    ]
-    return Feuille('Paiements', 'Paiements des salaires',
-                   "Paiements et avances versés pour les rémunérations de la période (chacun a son reçu et sa dépense).",
-                   [Tableau(colonnes, lignes)], 'personnel')
-
-
 def feuille_travaux(p):
-    Travail.objects.rafraichir_statuts()
     travaux = p.sur_periode(p.filtrer(
-        Travail.objects.exclude(statut=Travail.Statut.ANNULE)
-        .select_related('type_travail', 'bloc__campement__responsable', 'equipe', 'responsable')
-        .annotate(nb_personnes=Count('participants', filter=Q(participants__date_retrait__isnull=True))),
+        Travail.objects.exclude(statut=Travail.Statut.ANNULE).select_related('type_travail', 'bloc__campement__responsable'),
         campement='bloc__campement_id'), 'date_travail').order_by('date_travail', 'id')
     lignes = [[
-        t.date_travail, t.date_fin, t.activite_libelle, *lieu(t.bloc),
-        t.equipe.nom if t.equipe else '', t.responsable.nom_complet if t.responsable_id else '', t.nb_personnes,
-        t.quantite, t.unite, t.prix_unitaire, t.montant_total, t.get_statut_display(),
+        t.date_travail, t.activite_libelle, *lieu_travail(t.bloc),
+        t.quantite, nom_unite(t.unite), t.prix_unitaire, t.montant_total,
     ] for t in travaux]
     colonnes = [
-        Colonne('Début', 'date'), Colonne('Fin', 'date'), Colonne('Activité'), *COLONNES_LIEU,
-        Colonne('Équipe'), Colonne('Chef / responsable'), Colonne('Personnes', 'entier'), Colonne('Quantité', 'quantite'),
+        Colonne('Date', 'date'), Colonne('Activité'), *COLONNES_LIEU_TRAVAIL, Colonne('Quantité', 'quantite'),
         Colonne('Unité', 'code'), Colonne('Prix unitaire', 'montant'), Colonne('Montant (FCFA)', 'montant', 'somme'),
-        Colonne('Statut', 'statut'),
     ]
-    return Feuille('Travaux', 'Travaux', "Travaux par bloc avec leur équipe ou leur responsable : montant = quantité × prix unitaire.",
+    return Feuille('Travaux', 'Travaux', "Saisies d'activité par bloc : montant = quantité × prix unitaire (prix propre à chaque saisie).",
                    [Tableau(colonnes, lignes)], 'operations')
 
 
 def feuille_exploitation(p):
     filtre_travaux = Q(travaux__date_travail__range=(p.debut, p.fin)) if p.debut else Q()
-    blocs = p.filtrer(Bloc.objects.select_related('campement__plantation', 'campement__responsable'), bloc='pk').annotate(
+    blocs = p.filtrer(Bloc.objects.select_related('campement__plantation', 'campement__responsable')).annotate(
         nb_travaux=Count('travaux', filter=filtre_travaux, distinct=True),
-        nb_personnes=Count('personnes', filter=Q(personnes__actif=True), distinct=True),
     )
-    depenses = {row['bloc_id']: row['total'] for row in p.sur_periode(Depense.objects.all(), 'date_depense')
-                .values('bloc_id').annotate(total=Sum('montant_total'))}
+    # Montant des travaux du bloc (les autres dépenses se rattachent au campement, pas au bloc)
+    depenses = {row['bloc_id']: row['total'] for row in p.sur_periode(
+        Travail.objects.exclude(statut=Travail.Statut.ANNULE), 'date_travail').values('bloc_id').annotate(total=Sum('montant_total'))}
     lignes = [[
         b.campement.plantation.nom, b.campement.nom, b.campement.responsable.nom_complet if b.campement.responsable_id else '',
-        b.code, b.nom, b.superficie, b.nombre_plantes,
-        'Oui' if b.actif else 'Non', b.nb_personnes, b.nb_travaux, depenses.get(b.pk) or ZERO,
-    ] for b in blocs.order_by('campement__plantation__nom', 'campement__nom', 'code')]
+        b.nom, b.superficie, b.nombre_plantes,
+        'Oui' if b.actif else 'Non', b.nb_travaux, depenses.get(b.pk) or ZERO,
+    ] for b in blocs.order_by('campement__plantation__nom', 'campement__nom', 'nom', 'pk')]
     colonnes = [
-        Colonne('Plantation'), Colonne('Campement'), Colonne('Responsable du campement'), Colonne('Code bloc', 'code'), Colonne('Bloc'),
+        Colonne('Plantation'), Colonne('Campement'), Colonne('Responsable du campement'), Colonne('Bloc'),
         Colonne('Superficie (ha)', 'quantite', 'somme'), Colonne('Nombre de plantes', 'entier', 'somme'),
-        Colonne('Actif', 'code'), Colonne('Personnes affectées', 'entier', 'somme'), Colonne('Travaux', 'entier', 'somme'),
-        Colonne('Dépenses (FCFA)', 'montant', 'somme'),
+        Colonne('Actif', 'code'), Colonne('Travaux', 'entier', 'somme'), Colonne('Montant des travaux (FCFA)', 'montant', 'somme'),
     ]
     return Feuille('Exploitation', "Vue d'ensemble de l'exploitation",
-                   "Chaque bloc avec sa plantation, son campement, ses plantes, son personnel, ses travaux et ses dépenses.",
+                   "Chaque bloc avec sa plantation, son campement, ses plantes et ses travaux.",
                    [Tableau(colonnes, lignes)], 'operations')
 
 
 def feuille_stock(p):
-    lignes = [[
-        produit.code, produit.nom, produit.categorie, produit.unite, produit.stock_calcule, produit.stock_minimum,
-        produit.prix_unitaire, produit.stock_calcule * produit.prix_unitaire,
-        'Stock faible' if produit.stock_calcule < produit.stock_minimum else 'Suffisant', 'Oui' if produit.actif else 'Non',
-    ] for produit in Produit.objects.filter(actif=True).avec_stock().order_by('nom')]
+    """Stock à la date du jour, par campement et produit (le stock se tient par campement depuis le 21 nov. 2026)."""
+    from apps.stock.models import stocks_par_campement
+
+    produits = list(Produit.objects.filter(actif=True).order_by('nom'))
+    stocks = stocks_par_campement(produits)
+    ids = None if not (p.campement or p.campements) else {c.pk for c in ([p.campement] if p.campement else p.campements)}
+    lignes = []
+    for produit in produits:
+        for s in stocks.get(produit.pk, []):
+            if ids is not None and s['campement_id'] not in ids:
+                continue
+            lignes.append([s['campement_nom'], produit.nom, produit.categorie, produit.unite, s['stock'], produit.stock_minimum,
+                           produit.prix_unitaire, s['stock'] * produit.prix_unitaire,
+                           'Stock faible' if s['stock'] < produit.stock_minimum else 'Suffisant'])
+    lignes.sort(key=lambda l: (l[0] or '', l[1]))
     colonnes = [
-        Colonne('Code', 'code'), Colonne('Produit'), Colonne('Catégorie'), Colonne('Unité', 'code'),
+        Colonne('Campement'), Colonne('Produit'), Colonne('Catégorie'), Colonne('Unité', 'code'),
         Colonne('Stock', 'quantite'), Colonne('Seuil minimum', 'quantite'), Colonne('Prix unitaire', 'montant'),
-        Colonne('Valeur (FCFA)', 'montant', 'somme'), Colonne('État', 'statut'), Colonne('Actif', 'code'),
+        Colonne('Valeur (FCFA)', 'montant', 'somme'), Colonne('État', 'statut'),
     ]
-    tableau = Tableau(colonnes, lignes, note="Stock = entrées − sorties ± ajustements. Il est suivi pour toute l'exploitation, pas par bloc.")
-    return Feuille('Stock', 'État du stock', "Stock de chaque produit à la date du jour, calculé à partir des mouvements.",
-                   [tableau], 'stock', etat_actuel=True, perimetre_applicable=False)
+    tableau = Tableau(colonnes, lignes, note="Stock = entrées − sorties ± ajustements, tenu par campement.")
+    return Feuille('Stock', 'État du stock', "Stock de chaque produit dans chaque campement à la date du jour, calculé à partir des mouvements.",
+                   [tableau], 'stock', etat_actuel=True)
 
 
 def feuille_mouvements(p):
     mouvements = p.sur_periode(p.filtrer(
-        MouvementStock.objects.select_related('produit', 'bloc__campement__responsable'), campement='bloc__campement_id'),
+        MouvementStock.objects.select_related('produit', 'campement__responsable')),
         'date_mouvement').order_by('date_mouvement', 'id')
     lignes = [[
         m.date_mouvement, m.produit.nom, m.get_type_mouvement_display(), m.quantite, m.produit.unite, m.prix_unitaire,
-        abs(m.quantite) * m.prix_unitaire, *lieu(m.bloc),
+        abs(m.quantite) * m.prix_unitaire, *lieu(m.campement),
         m.motif, m.reference,
     ] for m in mouvements]
     colonnes = [
@@ -286,7 +344,7 @@ def feuille_mouvements(p):
         Colonne('Unité', 'code'), Colonne('Prix unitaire', 'montant'), Colonne('Valeur (FCFA)', 'montant'),
         *COLONNES_LIEU, Colonne('Motif', 'long'), Colonne('Référence', 'code'),
     ]
-    return Feuille('Mouvements de stock', 'Mouvements de stock', "Entrées, sorties et ajustements de stock, avec le bloc concerné.",
+    return Feuille('Mouvements de stock', 'Mouvements de stock', "Entrées, sorties et ajustements de stock, avec le campement concerné.",
                    [Tableau(colonnes, lignes)], 'stock')
 
 
@@ -323,16 +381,9 @@ def feuille_bilan(p):
     campements = {c.pk: c for c in Campement.objects.select_related('responsable')}
     par_campement = []
     for row in depenses.values('campement_id').annotate(nb=Count('id'), montant=Sum('montant_total')).order_by('-montant'):
-        c = campements.get(row['campement_id'])
-        par_campement.append([c.nom if c else '', c.responsable.nom_complet if c and c.responsable_id else '',
-                              row['nb'], row['montant'], part(row['montant'], total_depenses)])
-    par_bloc = []
-    for row in depenses.values('bloc__code', 'bloc__nom', 'bloc__campement__nom').annotate(
-            nb=Count('id'), montant=Sum('montant_total')).order_by('-montant'):
-        libelle_bloc = f"{row['bloc__code']} — {row['bloc__nom']}" if row['bloc__code'] else 'Sans bloc'
-        par_bloc.append([libelle_bloc, row['bloc__campement__nom'] or '', row['nb'], row['montant'], part(row['montant'], total_depenses)])
+        par_campement.append([*lieu(campements.get(row['campement_id'])), row['nb'], row['montant'], part(row['montant'], total_depenses)])
     par_activite = {}
-    for depense in depenses.select_related('paiement_salaire__salaire__travail__type_travail'):
+    for depense in depenses.only('montant_total', 'travail_id'):
         cumul = par_activite.setdefault(activite_de(depense), [0, ZERO])
         cumul[0] += 1
         cumul[1] += depense.montant_total
@@ -345,9 +396,7 @@ def feuille_bilan(p):
         montant = agg['montant'] or ZERO
         reglement.append([libelle, agg['nb'], montant, part(montant, total_depenses)])
 
-    salaires = p.salaires()
-    du = somme(salaires, 'montant_net')
-    paye = somme(PaiementSalaire.objects.filter(salaire__in=salaires, annule=False), 'montant')
+    s = situation_campements(p)
 
     achats = p.sur_periode(p.filtrer(AchatParticulier.objects.all()), 'date_achat')
     montant_achats = somme(achats, 'montant_total')
@@ -360,21 +409,22 @@ def feuille_bilan(p):
         Tableau([Colonne('Campement'), Colonne('Responsable du campement'), Colonne('Nombre', 'entier', 'somme'),
                  Colonne('Montant (FCFA)', 'montant', 'somme'), Colonne('Part', 'pourcentage', 'somme')],
                 par_campement, titre='Dépenses par campement', vide='Aucune dépense pour cette sélection.'),
-        Tableau([Colonne('Bloc'), Colonne('Campement'), Colonne('Nombre', 'entier', 'somme'),
-                 Colonne('Montant (FCFA)', 'montant', 'somme'), Colonne('Part', 'pourcentage', 'somme')],
-                par_bloc, titre='Dépenses par bloc', vide='Aucune dépense pour cette sélection.'),
+        Tableau(colonnes_repartition('Rubrique'), [
+            [CategorieDepense.Rubrique(row['categorie__rubrique']).label, row['nb'], row['montant'], part(row['montant'], total_depenses)]
+            for row in depenses.values('categorie__rubrique').annotate(nb=Count('id'), montant=Sum('montant_total')).order_by('-montant')],
+            titre='Dépenses plantation et prévisions', vide='Aucune dépense pour cette sélection.'),
         Tableau(colonnes_repartition('Activité'), par_activite, titre='Dépenses par activité',
-                note="Un salaire payé est rattaché à l'activité de son travail ; les autres dépenses sont « Hors travaux ».",
+                note="Les travaux des campements sont des dépenses (une par saisie) ; les autres dépenses sont « Hors travaux ».",
                 vide='Aucune dépense pour cette sélection.'),
         Tableau([Colonne('Statut', 'statut'), Colonne('Nombre', 'entier', 'somme'), Colonne('Montant (FCFA)', 'montant', 'somme'),
                  Colonne('Part', 'pourcentage', 'somme')], reglement, titre='Règlement des dépenses'),
         Tableau(valeur, [
-            ['Rémunérations nettes dues', du],
-            ['Montant payé', paye],
-            ['Reste à payer', max(du - paye, ZERO)],
-            ['Taux de paiement', Cellule(part(paye, du), 'pourcentage')],
-            ['Nombre de rémunérations', Cellule(salaires.count(), 'entier')],
-        ], titre='Rémunérations', saut_de_page=True),
+            ['Reste des périodes précédentes', s['reste_precedent']],
+            ['Travaux dus (montant des travaux)', s['du_mois']],
+            ['Payé aux campements', s['paye_mois']],
+            ['Reste à payer', s['reste']],
+            ['Taux de paiement', Cellule(s['taux'], 'pourcentage')],
+        ], titre='Travaux et paiements des campements', saut_de_page=True),
         Tableau(valeur, [
             ['Montant des achats', montant_achats],
             ['Payé aux vendeurs', paye_achats],
@@ -382,15 +432,14 @@ def feuille_bilan(p):
             ["Nombre d'achats", Cellule(achats.count(), 'entier')],
         ], titre='Achats aux particuliers'),
         Tableau([Colonne('Poste'), Colonne('Montant (FCFA)', 'montant', 'somme')], [
-            ['Dépenses (sommes versées : salaires, avances et achats réglés)', total_depenses],
-            ['Salaires restant à payer', max(du - paye, ZERO)],
+            ['Dépenses (travaux des campements, achats réglés, charges)', total_depenses],
             ['Achats restant à régler aux vendeurs', max(montant_achats - paye_achats, ZERO)],
         ], titre='Récapitulatif des charges', libelle_total='Total des charges',
-            note=("Les dépenses ne comptent que les sommes réellement versées (paiements de salaires, avances, règlements "
-                  "des achats) ; le reste à payer des salaires et le reste à régler des achats s'y ajoutent.")),
+            note=("Les travaux comptent dans les dépenses dès leur saisie (payés ou non) ; pour les achats, seules les "
+                  "sommes versées y figurent, le reste à régler s'y ajoute.")),
     ]
     return Feuille('Bilan financier', 'Bilan financier',
-                   "Répartition des dépenses, règlements, rémunérations, achats et total des charges.",
+                   "Répartition des dépenses, règlements, travaux et paiements, achats et total des charges.",
                    tableaux, 'synthese')
 
 
@@ -406,33 +455,31 @@ def synthese(p):
         precedent = somme(p.filtrer(Depense.objects.filter(date_depense__range=(debut, fin))), 'montant_total')
         evolution = part(total_depenses - precedent, precedent)
 
-    salaires = p.salaires()
-    du = somme(salaires, 'montant_net')
-    paye = somme(PaiementSalaire.objects.filter(salaire__in=salaires, annule=False), 'montant')
+    s = situation_campements(p)
 
     travaux = p.sur_periode(p.filtrer(Travail.objects.exclude(statut='ANNULE'), campement='bloc__campement_id'), 'date_travail')
     achats = p.sur_periode(p.filtrer(AchatParticulier.objects.all()), 'date_achat')
     produits = list(Produit.objects.filter(actif=True).avec_stock())
-    mouvements = p.sur_periode(p.filtrer(MouvementStock.objects.all(), campement='bloc__campement_id'), 'date_mouvement')
+    mouvements = p.sur_periode(p.filtrer(MouvementStock.objects.all()), 'date_mouvement')
 
     groupes = [
         ('Dépenses', [
             Indicateur('Total des dépenses', total_depenses, 'montant'),
             Indicateur('Dépenses payées', payees, 'montant'),
-            Indicateur('Avances (à solder)', total_depenses - payees, 'montant'),
+            Indicateur('Pas encore payées (à payer ou payées en partie)', total_depenses - payees, 'montant'),
             Indicateur('Évolution sur un mois', evolution, 'evolution'),
         ]),
-        ('Rémunérations', [
-            Indicateur('Net dû', du, 'montant'),
-            Indicateur('Payé', paye, 'montant'),
-            Indicateur('Reste à payer', max(du - paye, ZERO), 'montant'),
-            Indicateur('Taux de paiement', part(paye, du), 'pourcentage'),
+        ('Travaux et paiements', [
+            Indicateur('Travaux dus', s['du_mois'], 'montant'),
+            Indicateur('Payé', s['paye_mois'], 'montant'),
+            Indicateur('Reste à payer (périodes précédentes comprises)', s['reste'], 'montant'),
+            Indicateur('Taux de paiement', s['taux'], 'pourcentage'),
         ]),
         ('Activité', [
             Indicateur('Travaux (hors annulés)', travaux.count(), 'entier'),
             Indicateur('Surface travaillée (ha)', somme(travaux.filter(unite='ha'), 'quantite'), 'quantite'),
             Indicateur('Achats aux particuliers', somme(achats, 'montant_total'), 'montant'),
-            Indicateur('Blocs actifs', p.filtrer(Bloc.objects.filter(actif=True), bloc='pk').count(), 'entier'),
+            Indicateur('Blocs actifs', p.filtrer(Bloc.objects.filter(actif=True)).count(), 'entier'),
         ]),
         ('Stock', [
             Indicateur('Valeur du stock', sum((pr.stock_calcule * pr.prix_unitaire for pr in produits), ZERO), 'montant'),
@@ -461,9 +508,11 @@ def synthese(p):
 
 def feuilles(p, avec_journal=False):
     """Feuilles de détail, dans l'ordre du classeur (après la synthèse)."""
+    from ..rapport_mois import feuille as feuille_rapport_mois
     liste = [
+        feuille_rapport_mois(p), feuille_etat_campements(p), feuille_tableau_blocs(p), feuille_paiements_campements(p),
         feuille_bilan(p), feuille_depenses(p), feuille_achats(p),
-        feuille_remunerations(p), feuille_paiements(p), feuille_travaux(p), feuille_exploitation(p),
+        feuille_travaux(p), feuille_exploitation(p),
         feuille_stock(p), feuille_mouvements(p),
     ]
     if avec_journal:

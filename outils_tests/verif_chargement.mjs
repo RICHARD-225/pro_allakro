@@ -69,10 +69,10 @@ try {
   verifier(entree && entree.nom === 'pageEntree', 'Changement de page : animation d’entrée', JSON.stringify(entree));
 
   // Bouton dont l'action est en cours (création d'un compte : le hachage du mot de passe prend un instant)
-  await page.goto(`${BASE}/exploitation`, { waitUntil: 'networkidle0' });
-  await page.waitForSelector('[data-testid=plantation]', { timeout: 15000 });
+  await page.goto(`${BASE}/campements`, { waitUntil: 'networkidle0' });
+  await page.waitForSelector('main table tbody tr', { timeout: 15000 });
   await pause(500);
-  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Campement') && b.closest('[data-testid=plantation]')).click());
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Nouveau campement')).click());
   await pause(700);
   await page.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.includes('Nouveau responsable')).click());
   await pause(600);

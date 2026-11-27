@@ -10,7 +10,7 @@ export function ReglementAchat({ achat, reglement, setReglement, erreurs, saving
     <Modal
       open={!!achat}
       onClose={() => onClose()}
-      title={`Régler l'achat ${achat?.reference || ''}`}
+      title="Régler l'achat"
       size="sm"
       footer={
         <>
@@ -66,7 +66,7 @@ export function AchatEnregistre({ achat, telechargement, onClose, onRecu }) {
         <div className="flex gap-3">
           <CheckCircle2 size={22} className="shrink-0 text-leaf-600" />
           <div className="text-sm text-ink-600">
-            <p className="font-semibold text-ink-800">{achat.reference} — {formatFCFA(achat.montant_total)}</p>
+            <p className="font-semibold text-ink-800">{formatFCFA(achat.montant_total)}</p>
             <p>{achat.particulier_nom} · {achat.designation} ({formatNumber(achat.poids)} {achat.unite_poids})</p>
             <p className="mt-1 text-xs text-ink-500">
               Payé {formatFCFA(achat.montant_paye)} · reste {formatFCFA(achat.reste)} · ajouté aux dépenses.

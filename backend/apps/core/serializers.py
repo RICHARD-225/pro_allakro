@@ -1,11 +1,9 @@
-from django.db import transaction
-from django.utils import timezone
 from rest_framework import serializers
 
 from . import services
 from . import validators as v
-from .models import Bloc, Campement, Equipe, Fonction, Personne, Plantation
-from .utils import normaliser_espaces, normaliser_libelle
+from .models import Bloc, Campement, Personne, Plantation
+from .utils import normaliser_espaces
 
 
 def superficie_calculee(obj):
@@ -65,13 +63,9 @@ class CampementSerializer(serializers.ModelSerializer):
             v.actif(plantation, 'Cette plantation')
         responsable = attrs.get('responsable')
         if responsable and (self.instance is None or self.instance.responsable_id != responsable.pk):
-            v.actif(responsable, 'Le responsable choisi')
-            # Le responsable est un utilisateur actif : superviseur, ou Super admin (qui peut aussi tenir ce rôle)
-            compte = getattr(responsable, 'utilisateur', None)
-            if compte is None or not compte.actif:
-                raise serializers.ValidationError({'responsable_id': (
-                    "Le responsable doit être un utilisateur actif (superviseur ou Super admin) : "
-                    "créez d'abord son compte dans Administration > Utilisateurs, ou utilisez « Nouveau responsable ».")})
+            # Refonte client : le responsable est une personne (nom, téléphone), avec ou sans compte de connexion
+            if not responsable.actif:
+                raise serializers.ValidationError({'responsable_id': 'Le responsable choisi est désactivé.'})
         try:
             v.unique_insensible(plantation.campements, 'nom', nom, self.instance,
                                 'Un campement de cette plantation porte déjà ce nom.')
@@ -79,37 +73,18 @@ class CampementSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'nom': exc.detail})
         return attrs
 
-    @staticmethod
-    def rattacher_fiche(campement):
-        """La fiche d'un responsable sans campement ni bloc suit le premier campement qu'on lui confie."""
-        responsable = campement.responsable
-        if responsable.bloc_id is None and responsable.campement_id is None:
-            responsable.campement_id = campement.pk
-            responsable.save(update_fields=['campement'])
-
-    def create(self, validated_data):
-        campement = super().create(validated_data)
-        self.rattacher_fiche(campement)
-        return campement
-
-    def update(self, instance, validated_data):
-        campement = super().update(instance, validated_data)
-        self.rattacher_fiche(campement)
-        return campement
-
 
 class BlocSerializer(serializers.ModelSerializer):
     campement_id = v.RelatedField(source='campement', queryset=Campement.objects.all())
     campement_nom = serializers.CharField(source='campement.nom', read_only=True)
     plantation_id = serializers.IntegerField(source='campement.plantation_id', read_only=True)
     plantation_nom = serializers.CharField(source='campement.plantation.nom', read_only=True)
-    nb_personnes = serializers.IntegerField(read_only=True, default=0)
     created_at = serializers.DateTimeField(source='date_creation', read_only=True)
 
     class Meta:
         model = Bloc
         fields = ['id', 'code', 'nom', 'campement_id', 'campement_nom', 'plantation_id', 'plantation_nom', 'localisation',
-                  'superficie', 'unite_superficie', 'nombre_plantes', 'description', 'actif', 'nb_personnes', 'created_at']
+                  'superficie', 'unite_superficie', 'nombre_plantes', 'description', 'actif', 'created_at']
         read_only_fields = ['code']
         extra_kwargs = {
             # La superficie est facultative pour une plantation et un campement, mais obligatoire pour un bloc
@@ -138,12 +113,6 @@ class BlocSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('Nombre de plantes trop élevé : vérifiez la saisie.')
         return value
 
-    def update(self, instance, validated_data):
-        bloc = super().update(instance, validated_data)
-        # Les personnes affectées au bloc suivent son campement
-        bloc.personnes.exclude(campement_id=bloc.campement_id).update(campement_id=bloc.campement_id)
-        return bloc
-
     def validate(self, attrs):
         campement = attrs.get('campement', getattr(self.instance, 'campement', None))
         nom = attrs.get('nom', getattr(self.instance, 'nom', ''))
@@ -151,68 +120,51 @@ class BlocSerializer(serializers.ModelSerializer):
 
         if self.instance is None or change_campement:
             v.actif(campement, 'Ce campement')
-        if change_campement and (self.instance.travaux.exists() or self.instance.depenses.exists()
-                                 or self.instance.mouvements_stock.exists() or self.instance.achats_particuliers.exists()):
+        if change_campement and self.instance.travaux.exists():
             raise serializers.ValidationError({'campement_id': (
                 "Ce bloc a déjà des opérations enregistrées : il ne peut pas changer de campement.")})
         try:
             v.unique_insensible(campement.blocs, 'nom', nom, self.instance, 'Un bloc de ce campement porte déjà ce nom.')
         except serializers.ValidationError as exc:
             raise serializers.ValidationError({'nom': exc.detail})
+        if self.instance is not None:
+            self.verifier_saisies_couvertes(attrs)
         return attrs
 
-
-class FonctionSerializer(serializers.ModelSerializer):
-    """Fonction saisie librement : espaces et majuscules normalisés, jamais deux fois la même."""
-
-    nb_personnes = serializers.IntegerField(read_only=True, default=0)
-
-    class Meta:
-        model = Fonction
-        fields = ['id', 'libelle', 'nb_personnes']
-
-    def validate_libelle(self, value):
-        value = normaliser_libelle(v.texte_obligatoire(value, 'Le libellé'))
-        return v.unique_insensible(Fonction.objects, 'libelle', value, self.instance, 'Cette fonction existe déjà.')
+    def verifier_saisies_couvertes(self, attrs):
+        """
+        Refonte client : la superficie et le nombre de plants d'un bloc sont les plafonds de ses saisies d'activité ;
+        ils ne descendent pas sous ce qui a déjà été saisi dans un même mois (sinon le plafond serait dépassé après coup).
+        """
+        from apps.exploitation import plafonds
+        for champ, unite, libelle in (('superficie', plafonds.HECTARE, 'ha'), ('nombre_plantes', plafonds.PLANTS, 'plants')):
+            if champ not in attrs:
+                continue
+            deja = plafonds.plus_forte_saisie_mensuelle(self.instance, unite)
+            if attrs[champ] is not None and deja > attrs[champ]:
+                raise serializers.ValidationError({champ: f"Minimum {plafonds.nombre(deja)} {libelle} : déjà saisis sur ce bloc en un mois."})
 
 
 class PersonneSerializer(serializers.ModelSerializer):
     """
-    Une personne est affectée à un bloc (son campement suit le bloc). Elle n'existe qu'une fois : nom + prénom
-    et téléphone sont uniques (contrôle ici avec un message clair, et contraintes PostgreSQL en dernier rempart).
+    Responsable de campement (refonte client) : prénom, nom et téléphone, sans compte obligatoire.
+    Une personne n'existe qu'une fois : nom + prénom et téléphone uniques (message clair ici, contraintes PostgreSQL en dernier rempart).
     """
 
-    # Une personne est enregistrée au niveau du CAMPEMENT (elle peut travailler sur tous ses blocs). Le bloc n'est plus demandé :
-    # il reste accepté (anciennes données) et, s'il est donné, le campement est celui du bloc.
-    bloc_id = v.RelatedField(source='bloc', queryset=Bloc.objects.select_related('campement__plantation'),
-                             required=False, allow_null=True)
-    campement_id = v.RelatedField(source='campement', queryset=Campement.objects.select_related('plantation'),
-                                  required=False, allow_null=True)
-    # Fonction choisie dans la liste (fonction_id) ou saisie librement (fonction_libelle, créée si elle n'existe pas)
-    fonction_id = v.RelatedField(queryset=Fonction.objects.all(), write_only=True, required=False, allow_null=True)
-    fonction_libelle = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=100)
     created_at = serializers.DateTimeField(source='date_creation', read_only=True)
 
     class Meta:
         model = Personne
-        fields = ['id', 'matricule', 'nom', 'prenom', 'telephone', 'adresse', 'observation', 'actif', 'date_embauche',
-                  'bloc_id', 'campement_id', 'fonction_id', 'fonction_libelle', 'created_at']
+        fields = ['id', 'matricule', 'nom', 'prenom', 'telephone', 'observation', 'actif', 'created_at']
         read_only_fields = ['matricule']
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        fonction = instance.fonction_actuelle()
-        bloc = instance.bloc
-        campement = bloc.campement if bloc else instance.campement
+        compte = getattr(instance, 'utilisateur', None)
         data.update({
-            'fonction_id': fonction.pk if fonction else None,
-            'fonction_libelle': fonction.libelle if fonction else None,
-            'bloc_code': bloc.code if bloc else None,
-            'bloc_nom': bloc.nom if bloc else None,
-            'campement_id': campement.pk if campement else None,
-            'campement_nom': campement.nom if campement else None,
-            'plantation_id': campement.plantation_id if campement else None,
-            'plantation_nom': campement.plantation.nom if campement else None,
+            'nom_complet': instance.nom_complet,
+            'campements': [c.nom for c in instance.campements_responsable.all()],
+            'compte': compte.role.libelle if compte is not None else None,
         })
         return data
 
@@ -226,81 +178,18 @@ class PersonneSerializer(serializers.ModelSerializer):
         value = v.telephone(value)
         doublon = services.telephone_attribue(value, exclure=self.instance)
         if doublon:
-            raise serializers.ValidationError(f"Numéro déjà attribué à {doublon.nom_complet} ({doublon.matricule}).")
+            raise serializers.ValidationError(f"Numéro déjà attribué à {doublon.nom_complet}.")
         return value
 
-    def validate_date_embauche(self, value):
-        return v.pas_dans_le_futur(value, "La date d'embauche")
-
     def validate(self, attrs):
-        creation = self.instance is None
         nom = attrs.get('nom', getattr(self.instance, 'nom', ''))
         prenom = attrs.get('prenom', getattr(self.instance, 'prenom', ''))
         doublon = services.personne_en_double(nom, prenom, exclure=self.instance)
         if doublon:
             raise serializers.ValidationError({'nom': (
-                f"Cette personne existe déjà : {doublon.nom_complet} ({doublon.matricule}). "
-                "Pour un homonyme, ajoutez un second prénom ou une initiale.")})
-
-        bloc = attrs.get('bloc', getattr(self.instance, 'bloc', None))
-        campement = attrs.get('campement', getattr(self.instance, 'campement', None))
-        if bloc is not None:
-            if 'bloc' in attrs and (creation or self.instance.bloc_id != bloc.pk):
-                v.actif(bloc, 'Ce bloc')
-            if attrs.get('campement') is not None and attrs['campement'].pk != bloc.campement_id:
-                raise serializers.ValidationError({'campement_id': "Ce bloc n'appartient pas au campement choisi."})
-            attrs['campement'] = bloc.campement
-        elif campement is None and not self.context.get('sans_campement'):
-            raise serializers.ValidationError({'campement_id': 'Le campement est obligatoire.'})
-        if attrs.get('campement') is not None and (creation or self.instance.campement_id != attrs['campement'].pk):
-            v.actif(attrs['campement'], 'Ce campement')
+                f"Cette personne existe déjà : {doublon.nom_complet}. Pour un homonyme, ajoutez un second prénom ou une initiale.")})
         if self.instance is not None and attrs.get('actif') is False and self.instance.campements_responsable.exists():
             raise serializers.ValidationError({'actif': (
                 "Cette personne est responsable de campement : désignez d'abord un autre responsable "
                 "(fiche du campement) avant de la désactiver.")})
-
-        fonction = attrs.get('fonction_id')
-        libelle = normaliser_libelle(attrs.pop('fonction_libelle', '') or '')
-        if fonction is None and libelle:
-            attrs['fonction_libelle'] = libelle
-        if creation and fonction is None and not libelle:
-            raise serializers.ValidationError({'fonction_id': 'La fonction est obligatoire.'})
         return attrs
-
-    @transaction.atomic
-    def create(self, validated_data):
-        fonction = services.resoudre_fonction(validated_data.pop('fonction_id', None), validated_data.pop('fonction_libelle', ''))
-        validated_data.setdefault('date_embauche', timezone.localdate())
-        personne = super().create(validated_data)
-        services.definir_fonction(personne, fonction, personne.date_embauche)
-        return personne
-
-    @transaction.atomic
-    def update(self, instance, validated_data):
-        fonction = services.resoudre_fonction(validated_data.pop('fonction_id', None), validated_data.pop('fonction_libelle', ''))
-        personne = super().update(instance, validated_data)
-        if fonction:
-            services.definir_fonction(personne, fonction)
-        services.oublier_cache(personne, 'fonctions_actuelles')
-        return personne
-
-
-class EquipeSerializer(serializers.ModelSerializer):
-    """Équipe créée avec un travail : lecture seule (elle se modifie depuis le travail)."""
-
-    chef_id = serializers.IntegerField(read_only=True)
-    chef_nom = serializers.SerializerMethodField()
-    created_at = serializers.DateTimeField(source='date_creation', read_only=True)
-
-    class Meta:
-        model = Equipe
-        fields = ['id', 'code', 'nom', 'actif', 'chef_id', 'chef_nom', 'created_at']
-
-    def get_chef_nom(self, obj):
-        return obj.chef.nom_complet if obj.chef else None
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        travaux = list(instance.travaux.all())
-        data['travaux_ids'] = [t.pk for t in travaux]
-        return data

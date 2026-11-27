@@ -1,4 +1,5 @@
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react';
+import { formatNumber } from '@/utils/format';
 
 export default function StatCard({
   label,
@@ -26,12 +27,12 @@ export default function StatCard({
   }[accent] || 'bg-forest-50 text-forest-600';
 
   return (
-    <div className={`card ${compact ? 'p-3.5' : 'p-4'}`}>
+    <div className={`card relative overflow-hidden ${compact ? 'p-4' : 'p-5'}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           {/* Le libellé passe à la ligne plutôt que d'être coupé */}
-          <p className="text-xs font-medium leading-snug text-ink-500">{label}</p>
-          <p className={`mt-1 font-semibold tracking-tight text-ink-800 tabular-nums ${compact ? 'text-lg xl:text-xl' : 'text-2xl'}`}>
+          <p className="text-[13px] font-medium leading-snug text-ink-500">{label}</p>
+          <p className={`mt-1.5 font-semibold tracking-tight text-ink-900 tabular-nums ${compact ? 'text-xl xl:text-[22px]' : 'text-[26px] leading-8'}`}>
             {value}
             {unit && <span className="ml-1 text-sm font-normal text-ink-500">{unit}</span>}
           </p>
@@ -40,7 +41,7 @@ export default function StatCard({
               {evolution !== undefined && (
                 <span className={`flex items-center gap-0.5 text-xs font-medium ${trendColor}`}>
                   <TrendIcon size={12} />
-                  {isUp ? '+' : ''}{evolution}%
+                  {isUp ? '+' : ''}{formatNumber(evolution)} %
                 </span>
               )}
               {evolutionLabel && <span className="text-xs text-ink-500">{evolutionLabel}</span>}
@@ -49,7 +50,7 @@ export default function StatCard({
           )}
         </div>
         {Icon && (
-          <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${iconBg}`}>
+          <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ring-black/5 ${iconBg}`}>
             <Icon size={18} />
           </div>
         )}

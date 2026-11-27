@@ -30,8 +30,8 @@ class AchatParticulier(AutoCodeMixin, models.Model):
 
     reference = models.CharField(max_length=30, unique=True, blank=True)
     particulier = models.ForeignKey(Particulier, on_delete=models.PROTECT, related_name="achats")
+    # Un achat se fait au niveau du campement, jamais d'un bloc (19 nov. 2026)
     campement = models.ForeignKey("core.Campement", on_delete=models.PROTECT, related_name="achats_particuliers")
-    bloc = models.ForeignKey("core.Bloc", on_delete=models.PROTECT, null=True, blank=True, related_name="achats_particuliers")
     # Chaque achat est aussi comptabilisé comme une dépense
     depense = models.OneToOneField(
         "finances.Depense", on_delete=models.SET_NULL, null=True, blank=True, related_name="achat_particulier",
@@ -57,10 +57,8 @@ class AchatParticulier(AutoCodeMixin, models.Model):
         return self.reference
 
     def save(self, *args, **kwargs):
-        # Montant = poids/quantité × prix unitaire ; campement = celui du bloc
+        # Montant = poids/quantité × prix unitaire
         self.montant_total = (Decimal(self.poids or 0) * Decimal(self.prix_unitaire or 0)).quantize(Decimal("0.01"))
-        if self.bloc_id:
-            self.campement_id = self.bloc.campement_id
         super().save(*args, **kwargs)
 
 

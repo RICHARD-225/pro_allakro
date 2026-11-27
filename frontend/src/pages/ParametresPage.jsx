@@ -1,10 +1,11 @@
-import { useState } from 'react';
-import { Settings, User, Shield, Sun, Moon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Settings, User, Shield, Sun, Moon, FileText } from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
 import { Card, Button, Input, Badge } from '@/components/ui';
 import { useToast } from '@/contexts/ToastContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { authApi } from '@/api/auth';
+import { reglagesRapportsService } from '@/services';
 import { ROLE_LABELS, APP_NAME } from '@/constants';
 import { useTheme } from '@/contexts/ThemeContext';
 import { formatDateTime } from '@/utils/format';
@@ -13,6 +14,7 @@ import { showServerErrors } from '@/utils/errors';
 const SECTIONS = [
   { key: 'profile', label: 'Profil', icon: User },
   { key: 'security', label: 'Sécurité', icon: Shield },
+  { key: 'rapports', label: 'Rapports', icon: FileText },
   { key: 'application', label: 'Application', icon: Settings },
 ];
 
@@ -25,6 +27,24 @@ export default function ParametresPage() {
   const [mdp, setMdp] = useState(EMPTY_MDP);
   const [mdpErrors, setMdpErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  // « Fait à … » et signataire des rapports imprimés : enregistrés sur le serveur, donc les mêmes sur tous les postes
+  const [rapports, setRapports] = useState({ lieu: '', signataire: '' });
+  const [rapportsErrors, setRapportsErrors] = useState({});
+  const [savingRapports, setSavingRapports] = useState(false);
+  useEffect(() => { reglagesRapportsService.get().then(setRapports).catch(() => undefined); }, []);
+
+  const enregistrerRapports = async () => {
+    setSavingRapports(true);
+    setRapportsErrors({});
+    try {
+      setRapports(await reglagesRapportsService.update({ lieu: rapports.lieu, signataire: rapports.signataire }));
+      toast.success('Réglages des rapports enregistrés');
+    } catch (err) {
+      showServerErrors(err, { setFormErrors: setRapportsErrors, toast });
+    } finally {
+      setSavingRapports(false);
+    }
+  };
 
   const changerMotDePasse = async () => {
     const errs = {};
@@ -83,8 +103,8 @@ export default function ParametresPage() {
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Input label="Nom complet" value={user?.name || ''} disabled hint="Modifiable dans la fiche du personnel" />
-                <Input label="Email (identifiant)" value={user?.email || ''} disabled hint="Modifiable par le Super admin (Utilisateurs)" />
+                <Input label="Nom complet" value={user?.name || ''} disabled />
+                <Input label="Email (identifiant)" value={user?.email || ''} disabled />
               </div>
               <p className="text-xs tabular-nums text-ink-500">Dernière connexion : {formatDateTime(user?.derniere_connexion)}</p>
             </div>
@@ -109,7 +129,6 @@ export default function ParametresPage() {
                   value={mdp.nouveau_mot_de_passe}
                   onChange={(e) => setMdp({ ...mdp, nouveau_mot_de_passe: e.target.value })}
                   error={mdpErrors.nouveau_mot_de_passe}
-                  hint="10 caractères minimum, avec majuscule, minuscule et chiffre"
                 />
                 <Input
                   label="Confirmer"
@@ -124,13 +143,25 @@ export default function ParametresPage() {
             </div>
           </Card>
 
+          <Card id="rapports" className="scroll-mt-6 p-5">
+            <h2 className="text-sm font-semibold text-ink-800 mb-4">Rapports imprimés</h2>
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input label="Fait à" placeholder="Ex : Daoukro" value={rapports.lieu} maxLength={80}
+                  onChange={(e) => setRapports({ ...rapports, lieu: e.target.value })} error={rapportsErrors.lieu} />
+                <Input label="Signataire" placeholder={user?.name || ''} value={rapports.signataire} maxLength={80}
+                  onChange={(e) => setRapports({ ...rapports, signataire: e.target.value })} error={rapportsErrors.signataire} />
+              </div>
+              <Button variant="outline" size="sm" onClick={enregistrerRapports} loading={savingRapports}>Enregistrer</Button>
+            </div>
+          </Card>
+
           <Card id="application" className="scroll-mt-6 p-5">
             <h2 className="text-sm font-semibold text-ink-800 mb-4">Application</h2>
             <div className="space-y-3">
               <div className="flex flex-col gap-3 border-b border-ink-100 py-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <p className="text-sm font-medium text-ink-700">Apparence</p>
-                  <p className="text-xs text-ink-500">Choisissez le thème de l’application</p>
                 </div>
                 <div className="inline-flex w-fit rounded-lg border border-ink-200 bg-cream-50 p-1" role="radiogroup" aria-label="Thème de l’application">
                   <button

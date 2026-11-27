@@ -6,16 +6,12 @@ import BlocModal from '@/components/exploitation/BlocModal';
 import RowActions from '@/components/RowActions';
 import { DataTable, Badge, Button, ErrorState, Select } from '@/components/ui';
 import { compterFiltres } from '@/components/ui/Filtres';
-import { useAuth } from '@/contexts/AuthContext';
 import { useSuppression } from '@/hooks/useSuppression';
 import { blocsService, campementsService } from '@/services';
 import { formatNumber } from '@/utils/format';
-import { ROLE } from '@/constants';
 
 export default function BlocsPage() {
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const isBoss = user?.role === ROLE.BIG_BOSS;
   const [data, setData] = useState([]);
   const [campements, setCampements] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -26,8 +22,8 @@ export default function BlocsPage() {
   const { demander, dialogue } = useSuppression({
     supprimer: (row) => blocsService.remove(row.id),
     apres: (row) => setData((d) => d.filter((x) => x.id !== row.id)),
-    message: (row) => `Supprimer le bloc ${row.code} — ${row.nom} ? Un bloc qui a des personnes, des travaux ou des dépenses ne peut pas être supprimé : désactivez-le plutôt.`,
-    succes: (row) => `Bloc ${row.code} supprimé`,
+    message: (row) => `Supprimer le bloc « ${row.nom} » (${row.campement_nom}) ? Un bloc qui a des travaux ou des dépenses ne peut pas être supprimé : désactivez-le plutôt.`,
+    succes: (row) => `Bloc « ${row.nom} » supprimé`,
   });
 
   useEffect(() => {
@@ -48,18 +44,17 @@ export default function BlocsPage() {
     { key: 'nom', header: 'Bloc', sortable: true, render: (row) => (
       <span>
         <span className="font-medium text-ink-800">{row.nom}</span>
-        <span className="block text-xs font-normal text-ink-500"><span className="tabular-nums text-forest-700">{row.code}</span> · {row.campement_nom}{row.localisation ? ` · ${row.localisation}` : ''}</span>
+        <span className="block text-xs font-normal text-ink-500">{row.campement_nom}{row.localisation ? ` · ${row.localisation}` : ''}</span>
       </span>
     ) },
     { key: 'nombre_plantes', header: 'Plantes', sortable: true, render: (row) => <span className="tabular-nums">{formatNumber(row.nombre_plantes)}</span> },
     { key: 'superficie', header: 'Superficie', sortable: true, render: (row) => <span className="tabular-nums">{formatNumber(row.superficie)} ha</span> },
-    { key: 'nb_personnes', header: 'Personnes', sortable: true, mobile: false, render: (row) => <span className="tabular-nums">{row.nb_personnes}</span> },
     { key: 'actif', header: 'Statut', mobile: false, render: (row) => <Badge status={row.actif ? 'active' : 'inactive'}>{row.actif ? 'Actif' : 'Inactif'}</Badge> },
   ];
 
   const ActionsCell = ({ row }) => (
     <RowActions onView={() => navigate(`/blocs/${row.id}`)} onEdit={() => ouvrir(row)}
-      onDelete={isBoss ? () => demander(row) : undefined} />
+      onDelete={() => demander(row)} />
   );
 
   if (error) return <ErrorState onRetry={() => window.location.reload()} />;
@@ -68,7 +63,7 @@ export default function BlocsPage() {
     <div className="space-y-4 sm:space-y-5">
       <PageHeader
         title="Blocs / Parcelles"
-        subtitle="Superficie, plantes et personnes de chaque bloc"
+        subtitle="Superficie et plantes de chaque bloc"
         icon={Leaf}
         actions={<Button size="sm" onClick={() => ouvrir()}><Plus size={16} /> Nouveau bloc</Button>}
       />
@@ -77,7 +72,7 @@ export default function BlocsPage() {
         data={filtered}
         loading={loading}
         searchPlaceholder="Rechercher un bloc..."
-        searchKeys={['code', 'nom', 'campement_nom']}
+        searchKeys={['nom', 'campement_nom']}
         onRowClick={(row) => navigate(`/blocs/${row.id}`)}
         actions={ActionsCell}
         filters={(

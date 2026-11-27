@@ -4,8 +4,10 @@ from apps.core.models import Personne
 
 
 class RoleUtilisateur(models.Model):
+    # Refonte client : un seul compte, le Superviseur (code interne `big_boss`). Le rôle « superviseur » (responsable de
+    # campement avec compte) ne sert plus qu'aux anciens comptes, désactivés par la migration 0007.
     BIG_BOSS = "big_boss"
-    SUPERVISEUR = "superviseur"
+    ANCIEN_RESPONSABLE = "superviseur"
 
     code = models.CharField(max_length=50, unique=True)
     libelle = models.CharField(max_length=100)
@@ -59,14 +61,6 @@ class Utilisateur(models.Model):
     def nom_complet(self):
         return self.personne.nom_complet
 
-    def campements_autorises(self):
-        """
-        None = toute l'exploitation (Super admin) ; sinon la liste des campements dont le compte est responsable (vide si aucun).
-        Un responsable gère tous les blocs de ses campements et peut en gérer plusieurs.
-        """
-        if self.is_big_boss:
-            return None
-        return list(self.personne.campements_responsable.order_by('nom').values_list('pk', flat=True))
 
 
 class JetonRevoque(models.Model):

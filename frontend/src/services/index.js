@@ -2,7 +2,7 @@
 // Les calculs (montants, soldes, stock, codes automatiques) et les validations sont faits par le serveur.
 import api from '@/api/client';
 
-function resource(path, { code = false } = {}) {
+function resource(path) {
   return {
     getAll: (params) => api.get(`/${path}/`, params),
     // Liste paginée par le serveur (params : page, page_size, q, ordering + filtres) → { count, page, pages, results }
@@ -13,62 +13,72 @@ function resource(path, { code = false } = {}) {
     create: (data) => api.post(`/${path}/`, data),
     update: (id, data) => api.patch(`/${path}/${id}/`, data),
     remove: (id) => api.delete(`/${path}/${id}/`),
-    // Code qui sera attribué au prochain enregistrement (affichage uniquement)
-    ...(code ? { nextCode: () => api.get(`/${path}/prochain-code/`).then((r) => r.code) } : {}),
   };
 }
 
 // Exploitation
-export const plantationsService = resource('plantations', { code: true });
+export const plantationsService = resource('plantations');
 export const campementsService = {
-  ...resource('campements', { code: true }),
-  // Superviseurs actifs proposés comme responsables (avec leurs campements)
+  ...resource('campements'),
+  // Personnes actives proposées comme responsables (avec ou sans compte, avec les campements qu'elles gèrent)
   responsables: () => api.get('/campements/responsables/'),
 };
-export const blocsService = resource('blocs', { code: true });
+export const blocsService = resource('blocs');
+// Vue d'ensemble des campements : situation du mois de chacun, et fiche (mois en cours, activités, mois passés)
+export const apercuCampementsService = {
+  liste: () => api.get('/campements-apercu/'),
+  resume: (id) => api.get(`/campements-apercu/${id}/`),
+};
 // Liste d'unités réutilisable (travaux, achats) ; unité par défaut : ha
 export const unitesService = { getAll: () => api.get('/unites/') };
 
-// Personnel
-export const personnesService = {
-  ...resource('personnes', { code: true }),
-  // Travaux, rôles, rémunérations (dont « payé via le chef d'équipe ») et paiements reçus
-  historique: (id) => api.get(`/personnes/${id}/historique/`),
-};
-// Fonction déjà connue (majuscules et espaces ignorés) : le serveur renvoie l'existante au lieu d'en créer une autre
-export const fonctionsService = resource('fonctions');
+// Responsables de campement (prénom, nom, téléphone, sans compte)
+export const personnesService = resource('personnes');
 
-// Travaux : l'équipe, la rémunération et l'avance sont créées avec le travail
-export const typesTravauxService = resource('types-travaux', { code: true });
+// Travaux = saisies d'activité (refonte client) : payées par campement
+export const typesTravauxService = resource('types-travaux');
 export const activitesService = typesTravauxService;
 export const travauxService = {
   ...resource('travaux'),
   getByBloc: (blocId) => api.get('/travaux/', { bloc_id: blocId }),
   annuler: (id) => api.post(`/travaux/${id}/annuler/`),
   retablir: (id) => api.post(`/travaux/${id}/retablir/`),
-  creerRemuneration: (id) => api.post(`/travaux/${id}/remuneration/`),
-  historique: (id) => api.get(`/travaux/${id}/historique/`),
+  // Saisie d'activité (refonte client) : reste à traiter de chaque bloc, puis saisie de plusieurs blocs en une fois
+  disponibilites: (params) => api.get('/travaux/disponibilites/', params),
+  saisieGroupee: (data) => api.post('/travaux/saisie-groupee/', data),
 };
 
 // Finances
-export const categoriesDepensesService = resource('categories-depenses', { code: true });
-export const depensesService = resource('depenses');
-// Salaires = rémunérations (générées par les travaux ou saisies) + paiements
-export const salairesService = {
-  ...resource('salaires'),
-  annuler: (id) => api.post(`/salaires/${id}/annuler/`),
-  retablir: (id) => api.post(`/salaires/${id}/retablir/`),
+export const categoriesDepensesService = resource('categories-depenses');
+export const depensesService = {
+  ...resource('depenses'),
+  // Désignations déjà saisies (avec catégorie, unité et dernier prix), proposées pendant la frappe
+  designations: () => api.get('/depenses/designations/'),
 };
-export const paiementsService = {
-  ...resource('paiements-salaire'),
-  // Plusieurs rémunérations payées ensemble au même bénéficiaire (tout ou rien)
-  createLot: (data) => api.post('/paiements-salaire/lot/', data),
-  // Reçu PDF du paiement ; renvoie le nom du fichier téléchargé
-  telechargerRecu: (id) => api.download(`/paiements-salaire/${id}/recu/`),
-  // Annule un paiement : il reste dans l'historique (marqué annulé), sa dépense disparaît, le reste à payer remonte
-  annuler: (id, motif = '') => api.post(`/paiements-salaire/${id}/annuler/`, { motif }),
-  // Remet en vigueur un paiement annulé (il compte de nouveau et sa dépense est recréée)
-  reactiver: (id) => api.post(`/paiements-salaire/${id}/reactiver/`),
+// Rapport du mois : rubriques, désignations, coûts, total et cumul ; PDF à imprimer
+export const rapportMoisService = {
+  get: (params) => api.get('/rapport-mois/', params),
+  telechargerPdf: (params) => api.download('/rapport-mois/pdf/', params),
+};
+// « Fait à … » et signataire des rapports imprimés : réglés une fois (Paramètres), enregistrés sur le serveur
+export const reglagesRapportsService = {
+  get: () => api.get('/reglages-rapports/'),
+  update: (data) => api.patch('/reglages-rapports/', data),
+};
+
+// Paiements par campement et état mensuel (refonte client) : dû = saisies d'activité, payé au responsable du campement
+export const paiementsCampementService = {
+  ...resource('paiements-campement'),
+  annuler: (id, motif = '') => api.post(`/paiements-campement/${id}/annuler/`, { motif }),
+  reactiver: (id) => api.post(`/paiements-campement/${id}/reactiver/`),
+  telechargerRecu: (id) => api.download(`/paiements-campement/${id}/recu/`),
+  etat: (params) => api.get('/etat-campements/', params),
+  // Compte d'un campement : dû, payé, reste, situation de chaque mois et tous ses paiements ; relevé PDF pour le responsable
+  compte: (campementId) => api.get(`/compte-campement/${campementId}/`),
+  telechargerReleve: (campementId, params) => api.download(`/compte-campement/${campementId}/releve/`, params),
+  // Relevés de tous les campements actifs dans un seul PDF
+  telechargerReleves: (params) => api.download('/releves-campements/', params),
+  telechargerFicheTravaux: (params) => api.download('/fiche-travaux/', params),
 };
 // Notifications du compte (cloche de l'en-tête)
 export const notificationsService = {
@@ -76,7 +86,7 @@ export const notificationsService = {
   lire: (id) => api.post(`/notifications/${id}/lire/`),
   toutLire: () => api.post('/notifications/lire-tout/'),
 };
-// Clôture mensuelle (Super admin) : chiffres du mois figés, plus d'écriture sur ses données
+// Clôture mensuelle : chiffres du mois figés, plus d'écriture sur ses données
 export const cloturesService = {
   getAll: () => api.get('/clotures/'),
   cloturer: (periode, commentaire = '') => api.post('/clotures/', { periode, commentaire }),
@@ -91,24 +101,16 @@ export const rapportsService = {
 };
 
 // Stock
-export const produitsService = resource('produits', { code: true });
+export const produitsService = resource('produits');
 export const mouvementsService = resource('mouvements-stock');
 
 // Achats aux particuliers
 export const particuliersService = resource('particuliers');
 export const achatsParticuliersService = {
-  ...resource('achats-particuliers', { code: true }),
+  ...resource('achats-particuliers'),
   payer: (id, data) => api.post(`/achats-particuliers/${id}/payer/`, data),
   telechargerRecu: (id) => api.download(`/achats-particuliers/${id}/recu/`),
 };
 
-// Administration
-export const utilisateursService = {
-  ...resource('utilisateurs'),
-  // Suivi d'un compte (Super admin) : connexions, actions par type et dernières actions du journal
-  activite: (id) => api.get(`/utilisateurs/${id}/activite/`),
-  // Lève le blocage de connexion d'un compte (trop d'échecs de mot de passe)
-  debloquer: (id) => api.post(`/utilisateurs/${id}/debloquer/`),
-};
-export const rolesService = resource('roles');
+// Administration (refonte client : un seul compte, plus de gestion des utilisateurs)
 export const journalService = resource('journal');

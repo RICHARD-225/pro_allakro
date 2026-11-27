@@ -5,10 +5,8 @@ import PageHeader from '@/components/PageHeader';
 import PlantationModal from '@/components/exploitation/PlantationModal';
 import CampementModal from '@/components/exploitation/CampementModal';
 import { Card, Badge, Button, KpiGrid, ErrorState, Skeleton } from '@/components/ui';
-import { useAuth } from '@/contexts/AuthContext';
 import { plantationsService, campementsService } from '@/services';
 import { formatNumber, formatDate } from '@/utils/format';
-import { ROLE } from '@/constants';
 
 const TH = 'px-4 py-2.5 text-left text-xs font-medium text-ink-500';
 const TD = 'px-4 py-3 text-sm text-ink-700';
@@ -17,8 +15,6 @@ const TD = 'px-4 py-3 text-sm text-ink-700';
 export default function PlantationDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const isBoss = user?.role === ROLE.BIG_BOSS;
   const [plantation, setPlantation] = useState(null);
   const [campements, setCampements] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -32,25 +28,25 @@ export default function PlantationDetailPage() {
   useEffect(() => { charger(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading) return <div className="space-y-4"><Skeleton className="h-8 w-48" /><Skeleton className="h-32 w-full" /></div>;
-  if (!plantation) return <ErrorState message="Plantation introuvable" onRetry={() => navigate('/exploitation?onglet=plantations')} />;
+  if (!plantation) return <ErrorState message="Plantation introuvable" onRetry={() => navigate('/plantations')} />;
 
   return (
     <div className="space-y-4 sm:space-y-5">
       <div className="flex items-center gap-3">
-        <Link to="/exploitation?onglet=plantations" className="rounded-lg p-2 text-ink-500 transition-colors hover:bg-ink-50" aria-label="Retour">
+        <Link to="/plantations" className="rounded-lg p-2 text-ink-500 transition-colors hover:bg-ink-50" aria-label="Retour">
           <ArrowLeft size={18} />
         </Link>
         <div className="min-w-0 flex-1">
           <PageHeader
-            title={`${plantation.code} — ${plantation.nom}`}
+            title={plantation.nom}
             subtitle={plantation.localisation || undefined}
             icon={Sprout}
-            actions={isBoss ? (
+            actions={(
               <>
                 <Button size="sm" variant="outline" onClick={() => setFenetre('campement')}><Plus size={16} /> Nouveau campement</Button>
                 <Button size="sm" variant="outline" onClick={() => setFenetre('plantation')}><Pencil size={15} /> Modifier</Button>
               </>
-            ) : undefined}
+            )}
           />
         </div>
       </div>
@@ -72,7 +68,7 @@ export default function PlantationDetailPage() {
               <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-ink-500">Aucun campement dans cette plantation.</td></tr>
             ) : campements.map((c) => (
               <tr key={c.id} className="table-row-hover cursor-pointer" onClick={() => navigate(`/campements/${c.id}`)}>
-                <td className={TD}><span className="font-medium text-ink-800">{c.nom}</span><span className="block text-xs tabular-nums text-forest-700">{c.code}</span></td>
+                <td className={TD}><span className="font-medium text-ink-800">{c.nom}</span></td>
                 <td className={TD}>{c.responsable_nom || '—'}</td>
                 <td className={`${TD} tabular-nums`}>{formatNumber(c.superficie)} ha</td>
                 <td className={`${TD} tabular-nums`}>{c.nb_blocs}</td>
@@ -83,13 +79,9 @@ export default function PlantationDetailPage() {
         </table>
       </Card>
 
-      {isBoss && (
-        <>
-          <PlantationModal open={fenetre === 'plantation'} onClose={() => setFenetre(null)} plantation={plantation} onEnregistre={() => charger()} />
-          <CampementModal open={fenetre === 'campement'} onClose={() => setFenetre(null)} campement={null} plantations={[plantation]}
-            plantationIdDefaut={plantation.id} onEnregistre={() => charger()} />
-        </>
-      )}
+      <PlantationModal open={fenetre === 'plantation'} onClose={() => setFenetre(null)} plantation={plantation} onEnregistre={() => charger()} />
+      <CampementModal open={fenetre === 'campement'} onClose={() => setFenetre(null)} campement={null} plantations={[plantation]}
+        plantationIdDefaut={plantation.id} onEnregistre={() => charger()} />
     </div>
   );
 }

@@ -7,17 +7,19 @@ réouverture d'un mois, rémunérations restant à payer (rappel quotidien calcu
 from datetime import timedelta
 from decimal import Decimal
 
-from django.db.models import Q, Sum
 from django.utils import timezone
 
 from .models import Notification, RoleUtilisateur, Utilisateur
 
+from apps.core import formats
 
-def destinataires(roles=None, exclure=None):
-    """Comptes actifs, éventuellement limités à des rôles, sans l'auteur de l'action."""
-    comptes = Utilisateur.objects.filter(actif=True)
-    if roles:
-        comptes = comptes.filter(role__code__in=roles)
+
+def destinataires(exclure=None):
+    """
+    Comptes Superviseur actifs (refonte client : un seul rôle ; la production peut en avoir deux, ex. le gérant et le client),
+    sans l'auteur de l'action.
+    """
+    comptes = Utilisateur.objects.filter(actif=True, role__code=RoleUtilisateur.BIG_BOSS)
     if exclure is not None:
         comptes = comptes.exclude(pk=getattr(exclure, 'pk', exclure))
     return comptes
@@ -35,33 +37,37 @@ def notifier(comptes, type_, titre, message='', lien='', cle=''):
 
 
 def notifier_big_boss(type_, titre, message='', lien='', cle='', auteur=None):
-    return notifier(destinataires([RoleUtilisateur.BIG_BOSS], exclure=auteur), type_, titre, message, lien, cle)
+    return notifier(destinataires(exclure=auteur), type_, titre, message, lien, cle)
 
 
-def alerte_stock(produit, stock_avant, stock_apres, auteur=None):
-    """Notifie tous les comptes quand le stock d'un produit passe SOUS son seuil (pas à chaque mouvement)."""
+def alerte_stock(produit, stock_avant, stock_apres, auteur=None, campement=None):
+    """Notifie tous les comptes quand le stock d'un produit dans un campement passe SOUS son seuil (pas à chaque mouvement)."""
     if produit.stock_minimum > 0 and stock_avant >= produit.stock_minimum > stock_apres:
-        notifier(destinataires(exclure=auteur), 'stock', f'Stock sous le seuil : {produit.nom}',
-                 f'{stock_apres.normalize():f} {produit.unite} en stock (seuil {produit.stock_minimum.normalize():f}).', '/stock')
+        lieu = f' à {campement.nom}' if campement is not None else ''
+        notifier(destinataires(exclure=auteur), 'stock', f'Stock sous le seuil : {produit.nom}{lieu}',
+                 f'{stock_apres.normalize():f} {produit.unite} en stock{lieu} (seuil {produit.stock_minimum.normalize():f}).', '/stock')
 
 
 def rappel_remunerations(utilisateur):
-    """Rappel quotidien au Super admin : rémunérations de travaux terminés depuis plus de 7 jours qui restent à payer."""
-    from apps.finances.models import PaiementSalaire, Salaire
+    """
+    Rappel quotidien au compte principal (refonte client) : campements dont les travaux de plus de 7 jours ne sont pas
+    entièrement payés.
+    """
+    from apps.core.models import Campement
+    from apps.finances import campements as regles
 
     if not getattr(utilisateur, 'is_big_boss', False):
         return
     aujourdhui = timezone.localdate()
-    cle = f'salaires-a-payer:{aujourdhui.isoformat()}'
+    cle = f'campements-a-payer:{aujourdhui.isoformat()}'
     if Notification.objects.filter(utilisateur=utilisateur, cle=cle).exists():
         return
-    salaires = Salaire.objects.filter(annulee=False, date_fin__lt=aujourdhui - timedelta(days=7)).exclude(travail__statut='ANNULE')
-    du = salaires.aggregate(t=Sum('montant_net'))['t'] or Decimal('0')
-    paye = PaiementSalaire.objects.filter(salaire__in=salaires, annule=False).aggregate(t=Sum('montant'))['t'] or Decimal('0')
-    reste = du - paye
-    if reste <= 0:
+    limite = aujourdhui - timedelta(days=7)
+    restes = [regles.du(c, jusqu_au=limite) - regles.paye(c) for c in Campement.objects.filter(actif=True)]
+    restes = [r for r in restes if r > 0]
+    if not restes:
         return
-    nombre = sum(1 for s in salaires.annotate(p=Sum('paiements__montant', filter=Q(paiements__annule=False))) if (s.p or 0) < s.montant_net)
-    notifier([utilisateur], 'salaires', 'Rémunérations à payer',
-             f"{nombre} rémunération(s) en attente depuis plus de 7 jours : {reste:,.0f} FCFA restent à payer.".replace(',', ' '),
-             '/salaires', cle)
+    total = sum(restes, Decimal('0'))
+    notifier([utilisateur], 'salaires', 'Travaux à payer',
+             f"{len(restes)} campement(s) ont des travaux de plus de 7 jours non payés : {formats.fcfa(total)}.",
+             '/bilan', cle)

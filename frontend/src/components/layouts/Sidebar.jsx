@@ -1,39 +1,36 @@
 import { NavLink, useLocation } from 'react-router-dom';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  LayoutDashboard, Trees, Users, HardHat, Wallet,
-  Package, ShoppingBag, FileBarChart, Settings, ChevronLeft, ChevronDown,
-  Sprout, UserCircle, ScrollText,
+  LayoutDashboard, Trees, HardHat, Wallet,
+  Package, ShoppingBag, Settings, ChevronLeft, ChevronDown,
+  Sprout,
   Tags, ListChecks, CreditCard, History, UserCog,
 } from 'lucide-react';
-import { APP_NAME, APP_TAGLINE, ROLE } from '@/constants';
-import { useAuth } from '@/contexts/AuthContext';
+import { APP_NAME, APP_TAGLINE } from '@/constants';
 
 // Lien principal hors section
-const HOME = { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard };
+const HOME = { to: '/dashboard', label: 'Tableau de bord', icon: LayoutDashboard };
 
 // Sections repliables : seule la section de la page courante est ouverte par défaut.
 // Une entrée avec `to` (sans `items`) est un lien direct.
 const NAV_SECTIONS = [
-  // Plantations, campements et blocs : une seule page (vue d'ensemble, listes et fiches) ; `aussi` = adresses qui gardent l'entrée active
-  { title: 'Exploitation', to: '/exploitation', icon: Sprout, aussi: ['/plantations', '/campements', '/blocs'] },
-  // Les équipes se créent avec les travaux
-  { title: 'Personnes', to: '/personnes', icon: Users },
+  // Gestion du quotidien : campements, blocs, plantations et personnel, avec la barre d'onglets commune (voir NavGestion) ;
+  // `aussi` = adresses qui gardent l'entrée active. Les rapports sont dans cette barre, plus dans le menu.
+  { title: 'Gestion du quotidien', to: '/campements', icon: Sprout, aussi: ['/blocs', '/personnel', '/plantations', '/bilan', '/rapport-mois'] },
   {
     title: 'Travaux',
     icon: HardHat,
     items: [
-      { to: '/travaux', label: 'Travaux', icon: HardHat },
+      { to: '/travaux', label: 'Travaux effectués', icon: HardHat },
       { to: '/types-travaux', label: 'Activités', icon: ListChecks },
     ],
   },
   {
-    title: 'Finances',
+    title: 'Mes dépenses',
     icon: Wallet,
     items: [
-      { to: '/salaires', label: 'Salaires', icon: Wallet },
       { to: '/depenses', label: 'Dépenses', icon: CreditCard },
-      { to: '/categories', label: 'Catégories', icon: Tags },
+      { to: '/categories', label: 'Catégories dépenses', icon: Tags },
     ],
   },
   {
@@ -45,25 +42,15 @@ const NAV_SECTIONS = [
     ],
   },
   {
-    title: 'Rapports',
-    icon: FileBarChart,
-    items: [
-      { to: '/bilan', label: 'Bilan mensuel', icon: FileBarChart },
-      { to: '/rapports', label: 'Rapports', icon: ScrollText },
-    ],
-  },
-  {
     title: 'Administration',
     icon: UserCog,
     items: [
-      { to: '/utilisateurs', label: 'Utilisateurs', icon: UserCircle },
       { to: '/journal', label: 'Journal', icon: History },
     ],
-    roles: [ROLE.BIG_BOSS],
   },
 ];
 
-// Paramètres du compte (mot de passe, apparence) : accessibles à tous les rôles
+// Paramètres du compte (mot de passe, apparence)
 const PARAMETRES = { to: '/parametres', label: 'Paramètres', icon: Settings };
 
 const isInSection = (section, pathname) => (section.items || []).some((i) => pathname === i.to || pathname.startsWith(`${i.to}/`));
@@ -89,13 +76,9 @@ function NavItem({ item, collapsed, onClick, nested = false }) {
 }
 
 export default function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
-  const { user } = useAuth();
   const { pathname } = useLocation();
 
-  const sections = useMemo(
-    () => NAV_SECTIONS.filter((s) => !s.roles || s.roles.includes(user?.role)),
-    [user],
-  );
+  const sections = NAV_SECTIONS;
 
   const [openSections, setOpenSections] = useState(() => new Set(
     NAV_SECTIONS.filter((s) => isInSection(s, pathname)).map((s) => s.title),

@@ -11,7 +11,7 @@ class CustomJWTAuthentication(JWTAuthentication):
     JWT lu dans l'en-tête Authorization ou, à défaut, dans le cookie httpOnly `allakro_access`.
     L'utilisateur est un `Utilisateur` de l'application (et non le User de django.contrib.auth).
     Un jeton est refusé s'il a été révoqué (déconnexion) ou si la version de session du compte a changé
-    (mot de passe, rôle ou état du compte modifié).
+    (mot de passe, rôle ou état du compte modifié). Refonte client : seul le compte Superviseur est accepté.
     """
 
     def authenticate(self, request):
@@ -34,10 +34,10 @@ class CustomJWTAuthentication(JWTAuthentication):
         if user_id is None:
             raise exceptions.AuthenticationFailed('Jeton invalide.', code='token_not_valid')
         try:
-            user = Utilisateur.objects.select_related('role', 'personne__bloc').get(pk=user_id)
+            user = Utilisateur.objects.select_related('role', 'personne').get(pk=user_id)
         except Utilisateur.DoesNotExist:
             raise exceptions.AuthenticationFailed('Utilisateur introuvable.', code='user_not_found')
-        if not user.actif:
+        if not user.actif or not user.is_big_boss:
             raise exceptions.AuthenticationFailed('Ce compte est désactivé.', code='user_inactive')
         if validated_token.get('tv') != user.token_version:
             raise exceptions.AuthenticationFailed('Session expirée, reconnectez-vous.', code='token_not_valid')

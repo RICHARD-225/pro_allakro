@@ -4,8 +4,6 @@ from rest_framework.routers import DefaultRouter
 from . import views
 
 router = DefaultRouter()
-router.register(r'utilisateurs', views.UtilisateurViewSet, basename='utilisateur')
-router.register(r'roles', views.RoleViewSet, basename='role')
 router.register(r'journal', views.JournalViewSet, basename='journal')
 
 # Monté sous /api/v1/auth/

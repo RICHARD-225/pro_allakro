@@ -11,6 +11,8 @@ import { formatDate } from '@/utils/format';
  * value : { mode: '' | 'courante' | 'precedente' | 'perso', debut: 'AAAA-MM-JJ', fin: 'AAAA-MM-JJ' }
  */
 export const PERIODE_VIDE = { mode: '', debut: '', fin: '' };
+// Filtre par défaut de toutes les listes (19 nov. 2026) : un nouveau mois n'affiche que ses propres données
+export const PERIODE_DU_MOIS = { mode: 'courante', debut: '', fin: '' };
 
 const pad = (n) => String(n).padStart(2, '0');
 const jourDuMois = (annee, mois) => `${annee}-${pad(mois)}-01`;
@@ -23,6 +25,19 @@ function mois(decalage) {
   const a = Math.floor(index / 12);
   const m = (index % 12) + 1;
   return [jourDuMois(a, m), dernierJour(a, m), `${a}-${pad(m)}`];
+}
+
+/**
+ * Filtre qui montre le mois d'une date (21 nov. 2026 : après une saisie sur un mois passé, la liste passe à ce mois-là ;
+ * le filtre ne change pas si la date est dans la période déjà affichée).
+ */
+export function periodePourDate(date, actuelle) {
+  if (!date) return actuelle;
+  const { date_debut: debut, date_fin: fin } = plagePeriode(actuelle);
+  if (actuelle?.mode !== 'perso' && !debut && !fin) return actuelle; // toutes les périodes
+  if ((!debut || date >= debut) && (!fin || date <= fin)) return actuelle;
+  const [a, m] = date.split('-').map(Number);
+  return { mode: 'perso', debut: jourDuMois(a, m), fin: dernierJour(a, m) };
 }
 
 /** Erreur de saisie d'une période personnalisée (null si valide). */
@@ -44,8 +59,8 @@ export function plagePeriode(valeur) {
   return {};
 }
 
-/** Un filtre de période est actif dès qu'une période est choisie (même personnalisée et encore incomplète : « Réinitialiser » reste proposé). */
-export const periodeActive = (valeur) => Boolean(valeur?.mode);
+/** Le filtre de période compte comme modifié dès qu'il s'écarte du mois en cours (« Réinitialiser » y revient). */
+export const periodeActive = (valeur) => (valeur?.mode || '') !== PERIODE_DU_MOIS.mode;
 
 /** Phrase décrivant la plage, pour les sous-titres (« du 01/10/2026 au 31/10/2026 »). */
 export function libellePlage(valeur) {
@@ -60,7 +75,7 @@ const CHAMP = 'min-w-0 rounded-lg border border-ink-200 bg-white px-2.5 py-2 tex
 export default function FiltrePeriode({ value, onChange, className = '' }) {
   // Les dates exactes de la période choisie sont rappelées sous les indicateurs de la page
   const options = useMemo(() => [
-    { value: 'courante', label: 'Période en cours' },
+    { value: 'courante', label: 'Mois en cours' },
     { value: 'precedente', label: 'Mois précédent' },
     { value: 'perso', label: 'Période personnalisée' },
   ], []);
