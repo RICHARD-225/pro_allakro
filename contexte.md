@@ -60,7 +60,7 @@ npm install        # première fois
 npm run dev
 ```
 
-Compte de démonstration (base rechargée par `seed_allakro`) : `admin@allakro.com` / `Allakro@2025` (le Superviseur, compte unique depuis la refonte client). Ils ne servent **qu'aux bases de démonstration** ; ceux de `allakro_db` sont ceux de l'utilisateur.
+Compte de démonstration (base rechargée par `seed_allakro`) : `admin@allakro.com` (mot de passe choisi par vous dans la variable d'environnement `ALLAKRO_DEMO_MOT_DE_PASSE`, jamais écrit dans le dépôt) (le Superviseur, compte unique depuis la refonte client). Ils ne servent **qu'aux bases de démonstration** ; ceux de `allakro_db` sont ceux de l'utilisateur.
 
 Commandes utiles (depuis `backend\`) : `manage.py check` ; `manage.py makemigrations --check --dry-run` ; `manage.py test apps --parallel 1` (environ 5 minutes ; crée une base de test PostgreSQL) ; `manage.py seed_allakro [--reset]` (⚠ `--reset` efface tout) ; `manage.py generer_remunerations [--appliquer]`. Depuis `frontend\` : `npm run build`.
 
@@ -181,7 +181,7 @@ index.css              classes de composants, thème sombre, styles du reçu et 
 - **Stock :** stock = entrées − sorties ± ajustements ; une sortie ne dépasse pas le stock ; on peut supprimer un mouvement (stock annoncé, journal si négatif) et un produit (avec ses mouvements) après confirmation. **« Retirer du stock »** = `actif=False` (le produit ne compte plus, rien n'est supprimé).
 - **Tri :** toutes les listes du plus récent au plus ancien (date de création puis identifiant).
 - **Achats aux particuliers :** l'exploitation **achète** des produits ; chaque achat crée une dépense `CAT-ACH` et a un reçu PDF.
-- **Excel :** un seul classeur (11 feuilles, 10 sans le journal réservé au Super admin) ; chaque feuille de détail rattache les données au **campement, au responsable du campement et au bloc**.
+- **Excel :** un seul classeur (9 feuilles + Journal réservé au Super admin, depuis le 30 nov. 2026 : Synthèse, Rapport du mois, Bilan financier, Campements, Blocs, Travaux, Dépenses, Achats particuliers, Stock) ; les feuilles de détail indiquent le campement (et le bloc pour les travaux). Aperçu à l'écran : `GET rapport/apercu/`.
 - **Bilan mensuel :** dépenses du mois par campement, bloc, catégorie et activité (l'activité d'une dépense = celle du travail dont elle paie le salaire, sinon « Hors travaux »).
 - **Prévisions :** module retiré le 11 octobre 2026 (table conservée).
 

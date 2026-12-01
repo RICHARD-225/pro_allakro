@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { FileDown, ScrollText } from 'lucide-react';
+import { Eye, FileDown, ScrollText } from 'lucide-react';
 import { Button, Select } from '@/components/ui';
 import CarteDocument from '@/components/rapports/CarteDocument';
+import { useApercuPdf } from '@/components/rapports/ApercuPdf';
 import { TOUS } from '@/components/rapports/FicheTravaux';
 import { paiementsCampementService, rapportMoisService } from '@/services';
 import { useToast } from '@/contexts/ToastContext';
@@ -20,6 +21,7 @@ export default function Releve({ campements, campementInitial = '', cible = fals
   const [debut, setDebut] = useState('');
   const [fin, setFin] = useState('');
   const [enCours, setEnCours] = useState(false);
+  const { voir, dialogue } = useApercuPdf();
   const tous = campementId === TOUS;
   const actifs = campements.filter((c) => c.actif !== false);
 
@@ -36,10 +38,13 @@ export default function Releve({ campements, campementInitial = '', cible = fals
   const invalide = debut && fin && debut > fin;
   const campement = campements.find((c) => String(c.id) === String(campementId));
 
+  const periode = { debut: debut || undefined, fin: fin || undefined };
+  const apercu = () => voir('Relevé de situation', () => (tous
+    ? paiementsCampementService.voirReleves(periode)
+    : paiementsCampementService.voirReleve(campementId, periode)));
   const telecharger = async () => {
     setEnCours(true);
     try {
-      const periode = { debut: debut || undefined, fin: fin || undefined };
       const fichier = tous
         ? await paiementsCampementService.telechargerReleves(periode)
         : await paiementsCampementService.telechargerReleve(campementId, periode);
@@ -60,9 +65,14 @@ export default function Releve({ campements, campementInitial = '', cible = fals
       id="releve" icone={ScrollText} titre="Relevé de situation" pour="Pour les responsables" moment="À la fin du mois" cible={cible}
       resume={resume}
       action={(
-        <Button onClick={telecharger} loading={enCours} disabled={!campementId || !!invalide || (tous && !actifs.length)}>
-          {!enCours && <FileDown size={16} />} {tous ? 'Télécharger les relevés de tous les campements (PDF)' : 'Télécharger le relevé (PDF)'}
-        </Button>
+        <>
+          <Button variant="outline" onClick={apercu} disabled={!campementId || !!invalide || (tous && !actifs.length)}>
+            <Eye size={16} /> Aperçu
+          </Button>
+          <Button onClick={telecharger} loading={enCours} disabled={!campementId || !!invalide || (tous && !actifs.length)}>
+            {!enCours && <FileDown size={16} />} {tous ? 'Télécharger les relevés de tous les campements (PDF)' : 'Télécharger le relevé (PDF)'}
+          </Button>
+        </>
       )}
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -74,6 +84,7 @@ export default function Releve({ campements, campementInitial = '', cible = fals
         <Select label="Au mois" value={fin} onChange={(e) => setFin(e.target.value)} options={options}
           placeholder="Mois en cours" disabled={!campementId} error={invalide ? 'Avant le mois de début' : undefined} />
       </div>
+      {dialogue}
     </CarteDocument>
   );
 }

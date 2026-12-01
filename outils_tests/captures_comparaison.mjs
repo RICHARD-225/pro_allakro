@@ -5,6 +5,8 @@ import puppeteer from 'puppeteer-core';
 import { mkdirSync, rmSync, existsSync } from 'node:fs';
 import { join, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
+const MDP_DEMO = process.env.ALLAKRO_DEMO_MOT_DE_PASSE;
+if (!MDP_DEMO) { console.error('Définissez la variable d\'environnement ALLAKRO_DEMO_MOT_DE_PASSE (mot de passe du compte de démonstration).'); process.exit(1); }
 
 const DOSSIER = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv[2] || 'captures_comparaison';
@@ -25,7 +27,7 @@ await page.evaluate(() => { localStorage.setItem('allakro_startup_seen', 'true')
 await page.reload({ waitUntil: 'networkidle0' });
 await page.screenshot({ path: join(SORTIE, 'bureau_clair_login.png') });
 await page.type('input[type=email]', 'admin@allakro.com');
-await page.type('input[autocomplete="current-password"]', 'Allakro@2025');
+await page.type('input[autocomplete="current-password"]', MDP_DEMO);
 await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Se connecter')).click());
 await page.waitForFunction(() => location.pathname === '/dashboard', { timeout: 20000 });
 

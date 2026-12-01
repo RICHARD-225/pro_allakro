@@ -20,7 +20,7 @@ import { STATUT_TRAVAIL_LABELS } from '@/constants';
 
 /**
  * Travaux = saisies d'activité (refonte client) : campement → blocs cochés → activité, unité (plants ou hectare),
- * quantité et prix saisi. Le paiement se fait par campement (Bilan mensuel). Plus d'équipe, de personnes ni de rémunération.
+ * quantité et prix saisi. Une saisie est payée à l'enregistrement (le Bilan mensuel n'en garde que le suivi). Plus d'équipe, de personnes ni de rémunération.
  */
 export default function TravauxPage() {
   const toast = useToast();

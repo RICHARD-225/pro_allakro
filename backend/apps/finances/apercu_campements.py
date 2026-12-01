@@ -5,7 +5,7 @@ résumé des mois passés. Les montants viennent des règles de `campements.py` 
 """
 from decimal import Decimal
 
-from django.db.models import Count, Sum
+from django.db.models import Count, Max, Sum
 from django.db.models.functions import TruncMonth
 
 from apps.core.models import Bloc
@@ -98,3 +98,37 @@ def resume(campement, nb_mois_passes=12):
         'depenses_annee': _nb(sum((v['travaux'] + v['autres'] for p, v in depenses.items() if p[:4] == periode[:4]), ZERO)),
         'nb_travaux_total': Travail.objects.filter(bloc__campement=campement).exclude(statut=Travail.Statut.ANNULE).count(),
     }
+
+
+def apercu_blocs(periode=None, campement_id=None):
+    """
+    Situation de chaque bloc (30 nov. 2026), sur sa ligne : travaux du mois (nombre, montant, activités) et dernière saisie.
+    Un seul passage sur les travaux du mois, un seul sur l'historique : pas de requête par bloc.
+    """
+    periode = periode or periode_courante()
+    debut, fin = parse_periode(periode)
+    filtre = {'campement_id': campement_id} if campement_id else {}
+    ids = list(Bloc.objects.filter(**filtre).values_list('pk', flat=True))
+    travaux = Travail.objects.filter(bloc_id__in=ids).exclude(statut=Travail.Statut.ANNULE)
+    mois = {}
+    for t in travaux.filter(date_travail__range=(debut, fin)).select_related('type_travail').order_by('date_travail', 'pk'):
+        m = mois.setdefault(t.bloc_id, {'montant': ZERO, 'nb': 0, 'activites': []})
+        m['montant'] += t.montant_total
+        m['nb'] += 1
+        if t.activite_libelle not in m['activites']:
+            m['activites'].append(t.activite_libelle)
+    historique = {row['bloc_id']: row for row in
+                  travaux.values('bloc_id').annotate(derniere=Max('date_travail'), total=Sum('montant_total'), nb=Count('pk'))}
+    resultat = []
+    for b in Bloc.objects.filter(pk__in=ids).select_related('campement').order_by('nom', 'pk'):
+        m = mois.get(b.pk, {'montant': ZERO, 'nb': 0, 'activites': []})
+        h = historique.get(b.pk)
+        resultat.append({
+            'id': b.pk, 'nom': b.nom, 'campement_id': b.campement_id, 'campement_nom': b.campement.nom,
+            'superficie': _nb(b.superficie), 'nombre_plantes': b.nombre_plantes, 'localisation': b.localisation, 'actif': b.actif,
+            'nb_travaux_mois': m['nb'], 'travaux_mois': _nb(m['montant']), 'activites_mois': m['activites'][:3],
+            'autres_activites': max(len(m['activites']) - 3, 0),
+            'derniere_saisie': h['derniere'].isoformat() if h else None,
+            'nb_travaux_total': h['nb'] if h else 0, 'travaux_total': _nb(h['total']) if h else 0.0,
+        })
+    return {'periode': periode, 'blocs': resultat}

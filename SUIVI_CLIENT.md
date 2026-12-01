@@ -1,6 +1,6 @@
 # Suivi des besoins du client
 
-Mise à jour : 13 novembre 2026. États : **À faire** · En cours · Fait (non vérifié) · **Vérifié** (tests + contrôle dans le navigateur).
+Mise à jour : 30 novembre 2026. États : **À faire** · En cours · Fait (non vérifié) · **Vérifié** (tests + contrôle dans le navigateur).
 Un besoin n'est « Vérifié » qu'avec ses tests ; rien n'est annoncé fait sans cela.
 
 | Besoin | Phase | État | Remarque |
@@ -18,6 +18,7 @@ Un besoin n'est « Vérifié » qu'avec ses tests ; rien n'est annoncé fait san
 Aucun point de cadrage ouvert. En attente : retour du client sur la maquette ; superficies de Nouveau Coin et Amacad B.
 
 ## Journal
+- 30 nov. 2026 : **situation de chaque bloc** sur sa ligne (travaux et activités du mois, dernière saisie) ; **Gestion du quotidien** refaite (barre à pastilles, campements en cartes ou en liste) ; **aperçu** de chaque fiche (fiche des travaux, relevé, reçu, classeur Excel) ; **classeur Excel réorganisé** (9 feuilles au lieu de 12 : Campements, Blocs et Stock regroupent les anciennes). Backend 170/170, `verif_gestion_apercus` 30/30. Non commité. Voir `ALLAKRO_MODIFICATIONS.md` § 15.20.
 - 27 nov. 2026 (fin) : **cumul par activité supprimé du rapport** (plus aucun cumul) ; **une seule dépense pour tous les campements** possible pour toute dépense ; **unité « par personne »** partout. Non commité.
 - 27 nov. 2026 (suite) : **rapport du mois refait comme la feuille du client** (Salaires d'abord, Prévisions : Carburant, Loyer, Communication, Entretien ; un total par rubrique ; un seul Cumul ; une couleur par rubrique) ; cumul par catégorie supprimé ; annexes par activité. Non commité.
 - 27 nov. 2026 : **documents à imprimer rangés par destinataire** (patron : rapport du mois, Excel ; responsables : fiche des travaux, relevé), une carte par document, aperçu replié ; **fiches et relevés de tous les campements en un seul PDF** ; **« Fait à » et signataire réglés une fois dans Paramètres** (serveur). Non commité.

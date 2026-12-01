@@ -3,6 +3,8 @@
 // Usage : node verif_saisie_simple.mjs   (serveurs de test lancés, base de démonstration chargée)
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
+const MDP_DEMO = process.env.ALLAKRO_DEMO_MOT_DE_PASSE;
+if (!MDP_DEMO) { console.error('Définissez la variable d\'environnement ALLAKRO_DEMO_MOT_DE_PASSE (mot de passe du compte de démonstration).'); process.exit(1); }
 
 const BASE = 'http://localhost:5180';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -22,7 +24,7 @@ await page.goto(`${BASE}/login`, { waitUntil: 'networkidle0' });
 await page.evaluate(() => { localStorage.setItem('allakro_startup_seen', 'true'); localStorage.setItem('allakro_theme', 'light'); });
 await page.reload({ waitUntil: 'networkidle0' });
 await page.type('input[type=email]', 'admin@allakro.com');
-await page.type('input[autocomplete="current-password"]', 'Allakro@2025');
+await page.type('input[autocomplete="current-password"]', MDP_DEMO);
 await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Se connecter')).click());
 await page.waitForFunction(() => location.pathname === '/dashboard', { timeout: 20000 });
 connecte = true;
@@ -116,7 +118,7 @@ const menu = await page.evaluate(() => [...document.querySelectorAll('[role=menu
 verifier(menu.includes('Rapports à imprimer'), 'Barre : entrée « Rapports à imprimer » dans la liste Rapports');
 await page.keyboard.press('Escape');
 verifier(['Rubriques', 'Désignations', 'Coûts unitaires', 'Nombres', 'Coûts totaux', 'Coût / rubrique', 'Cumul'].every((t) => texte.includes(t)), 'Rapport : colonnes de la feuille du client');
-verifier(rapport.rubriques.every((r) => texte.includes(r.nom)) && texte.includes('FUMURE ESSAI') && texte.includes('Carburant essai'), 'Rapport : toutes les rubriques, dont les saisies du jour', rapport.rubriques.map((r) => r.nom).join(', '));
+verifier(rapport.rubriques.every((r) => texte.includes(r.nom)) && texte.includes('FUMURE ESSAI') && texte.includes('Gasoil essai'), 'Rapport : toutes les rubriques, dont les saisies du jour', rapport.rubriques.map((r) => r.nom).join(', '));
 const total = await page.evaluate(() => document.querySelector('[data-testid=rapport-total]').innerText);
 verifier(Number(total.replace(/\D/g, '')) === Math.round(rapport.total), 'Rapport : total affiché = API', `${total} / ${rapport.total}`);
 await page.screenshot({ path: 'captures/rapport_mois_1440.png', fullPage: true });

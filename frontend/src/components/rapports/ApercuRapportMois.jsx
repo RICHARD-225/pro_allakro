@@ -2,8 +2,8 @@ import { Fragment } from 'react';
 import { Card } from '@/components/ui';
 import { formatDate, formatFCFA, formatNumber } from '@/utils/format';
 
-// Une couleur par rubrique : vert pour Dépenses plantation (travaux, salaires…), ambre pour Prévisions. `fort` : le nom de la
-// rubrique et son total ; `douces` : deux teintes qui alternent d'une catégorie à l'autre.
+// Une couleur par rubrique : vert pour Dépenses plantation (travaux, salaires, achats…), ambre pour Prévisions. `fort` : le nom
+// de la rubrique et son total ; `douces` : deux teintes qui alternent d'une catégorie à l'autre.
 const COULEURS = {
   PLANTATION: { fort: 'bg-forest-100', douces: ['bg-forest-50', 'bg-forest-50/40'], texte: 'text-forest-900' },
   PREVISIONS: { fort: 'bg-amber-100/80', douces: ['bg-amber-50', 'bg-amber-50/50'], texte: 'text-amber-900' },
@@ -15,9 +15,9 @@ const nbLignes = (groupes) => groupes.reduce((t, g) => t + g.lignes.length, 0);
 const ENTETES = ['Rubriques', 'Désignations', 'Coûts unitaires', 'Nombres', '', 'Coûts totaux', 'Coût / rubrique', 'Cumul'];
 
 /**
- * Aperçu du rapport du mois, tel qu'il sera imprimé (feuille du client) : une rubrique par bloc, les catégories en bandes
- * de couleur (Salaires d'abord), « Coût / rubrique » (un total pour Dépenses plantation, un par catégorie dans
- * Prévisions) et un seul « Cumul » pour tout le tableau. Suivent le pied « Fait à … » puis les annexes. Affiché à la
+ * Aperçu du rapport du mois, tel qu'il sera imprimé (feuille du client) : une rubrique par bloc (Dépenses plantation :
+ * travaux, salaires, achats… ; Prévisions : carburant, loyer…), les catégories en bandes de couleur, « Coût / rubrique »
+ * (un total pour Dépenses plantation, un par catégorie dans Prévisions) et un seul « Cumul » pour tout le tableau. Suivent le pied « Fait à … » puis les annexes. Affiché à la
  * demande : la page sert d'abord à imprimer.
  */
 export default function ApercuRapportMois({ donnees, lieu, signataire, dateSignature }) {

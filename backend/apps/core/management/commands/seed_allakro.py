@@ -10,6 +10,8 @@ Refonte client : plus de personnel, d'équipes ni de rémunérations ; les respo
 (prénom, nom, téléphone) sans compte : seul le Superviseur se connecte.
 """
 
+import os
+
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.password_validation import validate_password
 from django.core.management.base import BaseCommand, CommandError
@@ -46,7 +48,8 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('--reset', action='store_true', help='Efface les données métier existantes avant le chargement.')
-        parser.add_argument('--admin-password', default='Allakro@2025', help='Mot de passe du compte Superviseur.')
+        parser.add_argument('--admin-password', default=os.environ.get('ALLAKRO_DEMO_MOT_DE_PASSE'),
+                            help='Mot de passe du compte Superviseur de démonstration (par défaut : variable d\'environnement ALLAKRO_DEMO_MOT_DE_PASSE).')
 
     def creer(self, serializer_class, data, instance=None, **context):
         serializer = serializer_class(instance=instance, data=data, context=context, partial=instance is not None)
@@ -200,6 +203,8 @@ class Command(BaseCommand):
         # --- Compte unique (refonte client) : le Superviseur ; les responsables de campement n'ont pas de compte ---
         role, _ = RoleUtilisateur.objects.update_or_create(
             code=RoleUtilisateur.BIG_BOSS, defaults={'libelle': 'Superviseur', 'description': 'Compte unique, accès complet'})
+        if not options['admin_password']:
+            raise CommandError("Définissez la variable d'environnement ALLAKRO_DEMO_MOT_DE_PASSE (mot de passe du compte de démonstration, 10 caractères au moins) ou passez --admin-password.")
         validate_password(options['admin_password'])
         Utilisateur.objects.create(personne_id=ids['ADMIN'], role=role, username='admin@allakro.com',
                                    password_hash=make_password(options['admin_password']))
@@ -210,7 +215,7 @@ class Command(BaseCommand):
             f"{PaiementCampement.objects.count()} paiements de campement, {Depense.objects.count()} dépenses, "
             f"{AchatParticulier.objects.count()} achats, {MouvementStock.objects.count()} mouvements de stock."
         ))
-        self.stdout.write(f"Connexion Superviseur   : admin@allakro.com / {options['admin_password']}")
+        self.stdout.write("Connexion Superviseur   : admin@allakro.com (mot de passe : celui que vous avez défini)")
 
     def vider(self):
         self.stdout.write('Suppression des données existantes...')

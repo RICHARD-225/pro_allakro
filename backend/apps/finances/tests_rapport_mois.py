@@ -150,7 +150,8 @@ class RapportMoisTests(ApiTestCase):
         self.assertEqual(self.client.get(f'/api/v1/rapport/?periode={MOIS}').status_code, 200)
 
     def test_rubriques_rangees_comme_la_feuille_du_client(self):
-        """27 nov. 2026 : Salaires en tête des dépenses plantation, travaux ensuite ; Prévisions : Carburant, Loyer, Entretien."""
+        """1er déc. 2026 : Dépenses plantation = Travaux, Salaires, Achats aux particuliers puis les autres catégories ;
+        Prévisions = Carburant, Loyer, Communication, Équipement."""
         campement = self.campement['id']
         depense = lambda designation, categorie, quantite, prix: self.post('depenses/', {  # noqa: E731
             'designation': designation, 'categorie_libelle': categorie, 'campement_id': campement, 'date': JOUR,
@@ -158,21 +159,35 @@ class RapportMoisTests(ApiTestCase):
         depense("Salaire chef d'équipe", 'Salaires', 5, 45000)
         depense('Salaire saigneur', 'Salaires', 1, 60000)
         depense('Loyer du bureau', 'Loyer', 1, 235000)
-        depense('Entretien cours et bureau', 'Entretien', 1, 10000)
+        depense('Ordinateur du bureau', 'Équipement', 1, 10000)
         depense('Engrais NPK', 'Engrais', 2, 5000)
+        depense('Réparation du pont', 'Entretien et réparations', 1, 8000)
         r = self.get(f'rapport-mois/?periode={MOIS}')
         rubriques = {x['nom']: x for x in r['rubriques']}
+        # Deux rubriques ; les travaux, les salaires et les achats ouvrent Dépenses plantation, chacun dans sa catégorie
         self.assertEqual([x['nom'] for x in r['rubriques']], ['Dépenses plantation', 'Prévisions'])
-        self.assertEqual([g['nom'] for g in rubriques['Dépenses plantation']['groupes']], ['Salaires', 'Engrais', 'Travaux des campements'])
-        self.assertEqual([g['nom'] for g in rubriques['Prévisions']['groupes']], ['Carburant', 'Loyer', 'Entretien'])
-        salaires = rubriques['Dépenses plantation']['groupes'][0]
+        self.assertEqual([g['nom'] for g in rubriques['Dépenses plantation']['groupes']],
+                         ['Travaux des campements', 'Salaires', 'Engrais', 'Entretien et réparations'])
+        self.assertEqual([g['nom'] for g in rubriques['Prévisions']['groupes']], ['Carburant', 'Loyer', 'Équipement'])
+        salaires = rubriques['Dépenses plantation']['groupes'][1]
         self.assertEqual([(l['designation'], l['cout_unitaire'], l['nombre'], l['cout_total']) for l in salaires['lignes']],
                          [("Salaire chef d'équipe", 45000.0, 5.0, 225000.0), ('Salaire saigneur', 60000.0, 1.0, 60000.0)])
         # Un total pour toute la rubrique Dépenses plantation, un total par catégorie dans Prévisions
         self.assertEqual((rubriques['Dépenses plantation']['total_par_groupe'], rubriques['Prévisions']['total_par_groupe']), (False, True))
-        self.assertEqual(rubriques['Dépenses plantation']['total'], 225000.0 + 60000.0 + 10000.0 + 35000.0)
+        self.assertEqual(rubriques['Dépenses plantation']['total'], 35000.0 + 225000.0 + 60000.0 + 10000.0 + 8000.0)
         self.assertEqual([g['total'] for g in rubriques['Prévisions']['groupes']], [26000.0, 235000.0, 10000.0])
         self.assertEqual(r['total'], sum(x['total'] for x in r['rubriques']))
+
+    def test_les_achats_aux_particuliers_se_cumulent_en_une_ligne(self):
+        """1er déc. 2026 : l'achat à des particuliers ne détaille pas chaque vendeur, il fait le cumul de tous les achats."""
+        for vendeur, produit, poids, prix in (('Koffi', 'Régimes', 100, 75), ('Awa', 'Cabosses', 40, 100)):
+            self.post('achats-particuliers/', {'particulier_nom': vendeur, 'designation': produit, 'poids': poids, 'unite_poids': 'kg',
+                                               'prix_unitaire': prix, 'date_achat': JOUR, 'campement_id': self.campement['id'],
+                                               'montant_verse': poids * prix})
+        r = self.get(f'rapport-mois/?periode={MOIS}')
+        achats = [g for x in r['rubriques'] for g in x['groupes'] if g['nom'] == 'Achat de produits particuliers']
+        self.assertEqual(len(achats), 1)
+        self.assertEqual([(l['designation'], l['cout_total']) for l in achats[0]['lignes']], [('Achats aux particuliers', 11500.0)])
 
     def test_filtre_campement_pdf_et_feuille_excel(self):
         autre = self.post('campements/', {'nom': 'Camp B', 'plantation_id': self.plantation['id'], 'responsable_id': self.responsable.pk})

@@ -24,9 +24,10 @@ export const RAPPORTS_GESTION = [
 export const PREFIXES_GESTION = [...ONGLETS_GESTION, ...RAPPORTS_GESTION].map((o) => o.to);
 export const dansGestion = (pathname) => PREFIXES_GESTION.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
-const ONGLET = 'flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition-colors no-tap-highlight sm:px-3.5';
-const ACTIF = 'border-forest-600 text-forest-700';
-const INACTIF = 'border-transparent text-ink-500 hover:text-ink-800';
+// Des pastilles : l'onglet ouvert est plein (vert foncé), les autres s'éclaircissent au survol
+const ONGLET = 'flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium transition-all duration-150 no-tap-highlight sm:px-3.5';
+const ACTIF = 'bg-forest-700 text-white shadow-sm';
+const INACTIF = 'text-ink-600 hover:bg-forest-50 hover:text-forest-800';
 
 function ListeRapports() {
   const { pathname } = useLocation();
@@ -53,10 +54,10 @@ function ListeRapports() {
         <ChevronDown size={14} className={`transition-transform ${ouvert ? 'rotate-180' : ''}`} />
       </button>
       {ouvert && (
-        <div role="menu" className="absolute right-0 top-full z-40 mt-1 w-56 rounded-xl border border-ink-100 bg-white py-1 shadow-soft-lg">
+        <div role="menu" className="absolute right-0 top-full z-40 mt-2 w-60 rounded-xl border border-ink-100 bg-white p-1 shadow-soft-lg">
           {RAPPORTS_GESTION.map(({ to, label, icon: Icone }) => (
             <NavLink key={to} to={to} role="menuitem"
-              className={({ isActive }) => `flex items-center gap-2.5 px-3 py-2.5 text-sm ${isActive ? 'bg-forest-50 text-forest-800' : 'text-ink-700 hover:bg-cream-50'}`}>
+              className={({ isActive }) => `flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm ${isActive ? 'bg-forest-50 font-medium text-forest-800' : 'text-ink-700 hover:bg-cream-50'}`}>
               <Icone size={16} className="text-forest-600" />
               {label}
             </NavLink>
@@ -68,10 +69,21 @@ function ListeRapports() {
 }
 
 export function NavGestion() {
+  const { pathname } = useLocation();
+  const barre = useRef(null);
+  // Sur téléphone, l'onglet ouvert reste visible : la barre défile jusqu'à lui
+  useEffect(() => {
+    const actif = barre.current?.querySelector('[role=tab][aria-current=page]');
+    if (actif) actif.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }, [pathname]);
   return (
     <nav aria-label="Gestion du quotidien"
-      className="sticky top-0 z-20 -mx-4 -mt-4 mb-4 flex items-stretch gap-2 border-b border-ink-100 bg-cream-100 px-4 pt-2 sm:-mt-6 sm:mb-5 sm:pt-4 lg:-mx-6 lg:px-6">
-      <div className="flex min-w-0 flex-1 overflow-x-auto scrollbar-none" role="tablist">
+      className="sticky top-2 z-20 mb-4 flex items-center gap-1.5 rounded-2xl border border-ink-200/70 bg-white/90 p-1.5 shadow-soft backdrop-blur sm:mb-5">
+      <div className="mr-1 hidden shrink-0 items-center gap-2.5 border-r border-ink-100 py-0.5 pl-1.5 pr-4 xl:flex">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-forest-700 text-white" aria-hidden="true"><Sprout size={17} /></span>
+        <span className="text-sm font-semibold text-ink-900">Gestion du quotidien</span>
+      </div>
+      <div ref={barre} className="flex min-w-0 flex-1 gap-1 overflow-x-auto scrollbar-none" role="tablist">
         {ONGLETS_GESTION.map(({ to, label, icon: Icone }) => (
           <NavLink key={to} to={to} role="tab" className={({ isActive }) => `${ONGLET} ${isActive ? ACTIF : INACTIF}`}>
             <Icone size={16} />
@@ -79,6 +91,7 @@ export function NavGestion() {
           </NavLink>
         ))}
       </div>
+      <div className="h-6 w-px shrink-0 bg-ink-100" aria-hidden="true" />
       <ListeRapports />
     </nav>
   );

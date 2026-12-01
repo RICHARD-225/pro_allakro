@@ -142,8 +142,8 @@ async function request(path, { method = 'GET', body, params, retry = true, csrfR
   return normalize(data);
 }
 
-// Téléchargement d'un fichier généré par le serveur (rapport Excel)
-async function download(path, params, retry = true) {
+// Récupère un fichier généré par le serveur (rapport Excel, PDF) : son contenu et son nom
+async function recuperer(path, params, retry = true) {
   let response;
   try {
     response = await fetch(buildUrl(path, params), { credentials: 'include', headers: { Accept: '*/*' } });
@@ -151,7 +151,7 @@ async function download(path, params, retry = true) {
     throw new ApiError('Impossible de joindre le serveur. Vérifiez votre connexion.', 0, null);
   }
   if (response.status === 401 && retry) {
-    if (await refreshSession()) return download(path, params, false);
+    if (await refreshSession()) return recuperer(path, params, false);
     onUnauthorized?.();
   }
   if (!response.ok) {
@@ -160,7 +160,11 @@ async function download(path, params, retry = true) {
   }
   const disposition = response.headers.get('Content-Disposition') || '';
   const filename = /filename="([^"]+)"/.exec(disposition)?.[1] || 'rapport.xlsx';
-  const blob = await response.blob();
+  return { blob: await response.blob(), filename };
+}
+
+// Enregistre un fichier déjà récupéré (le navigateur le propose en téléchargement)
+export function enregistrerFichier(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -170,6 +174,12 @@ async function download(path, params, retry = true) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return filename;
+}
+
+// Téléchargement d'un fichier généré par le serveur
+async function download(path, params) {
+  const { blob, filename } = await recuperer(path, params);
+  return enregistrerFichier(blob, filename);
 }
 
 // Chaque appel est suivi : la barre de progression du haut de l'écran apparaît s'il dure plus de 250 ms
@@ -184,6 +194,8 @@ export const api = {
   patch: (path, data) => suivi(request(path, { method: 'PATCH', body: data })),
   delete: (path) => suivi(request(path, { method: 'DELETE' })),
   download: (path, params) => suivi(download(path, params)),
+  // Le fichier sans l'enregistrer : { blob, filename } (aperçu d'un PDF à l'écran)
+  blob: (path, params) => suivi(recuperer(path, params)),
 };
 
 export default api;

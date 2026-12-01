@@ -51,7 +51,7 @@ node captures_modif.mjs captures_x   # images dans outils_tests\captures_x\
 cd ..rontend; npm run lint        # ESLint : détecte les identifiants non importés (le build Vite ne les voit pas)
 ```
 
-Le compte de démonstration est `admin@allakro.com` / `Allakro@2025` (Superviseur, compte unique depuis la refonte client ; les responsables de campement n'ont pas de compte).
+Le compte de démonstration est `admin@allakro.com` ; son mot de passe se définit avant de recharger la base et de lancer les scripts : `$env:ALLAKRO_DEMO_MOT_DE_PASSE='<un mot de passe de 10 caractères au moins>'` (jamais écrit dans le dépôt) (Superviseur, compte unique depuis la refonte client ; les responsables de campement n'ont pas de compte).
 
 ## À savoir
 

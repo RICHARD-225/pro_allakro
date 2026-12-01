@@ -71,19 +71,35 @@ class FinancesTests(ApiTestCase):
         self.assertEqual((response.status_code, response['Content-Type']), (200, XLSX))
         self.assertIn('attachment; filename="ALLAKRO_Rapport_2025-09.xlsx"', response['Content-Disposition'])
         noms, textes, feuilles = lire_classeur(response.content)
-        self.assertEqual(noms, ['Synthèse', 'Rapport du mois', 'État par campement', 'Tableau par bloc', 'Paiements campements', 'Bilan financier', 'Dépenses',
-                                'Achats particuliers', 'Travaux', 'Exploitation', 'Stock', 'Mouvements de stock', 'Journal'])
+        self.assertEqual(noms, ['Synthèse', 'Rapport du mois', 'Bilan financier', 'Campements', 'Blocs', 'Travaux', 'Dépenses',
+                                'Achats particuliers', 'Stock'])  # plus de feuille Journal (1er déc. 2026)
         self.assertIn('Septembre 2025', textes)
         self.assertIn('=Gasoil tracteur', textes)  # un texte saisi reste du texte, jamais une formule
         self.assertNotIn('<f>Gasoil', feuilles['Dépenses'])
         self.assertIn('<v>7000.5</v>', feuilles['Dépenses'])
         self.assertIn('<v>50000</v>', feuilles['Bilan financier'])
         self.assertIn('<v>50000</v>', feuilles['Travaux'])
-        self.assertIn('Nombre de plantes', textes)
-        self.assertIn('<v>2860</v>', feuilles['Exploitation'])
+        self.assertIn('Plants', textes)
+        self.assertIn('<v>2860</v>', feuilles['Blocs'])
         for absent in ('Rémunérations', 'Équipe', 'Personnes affectées', 'Matricule'):
             self.assertNotIn(absent, textes)
         self.assertEqual(self.client.get('/api/v1/rapport/?periode=2025-13').status_code, 400)
+
+    def test_apercu_du_classeur(self):
+        """L'aperçu montre le contenu des mêmes feuilles que le fichier, déjà mis en forme, avec les premières lignes seulement."""
+        self.depense('Gasoil tracteur', date='2025-09-10', montant=7000.5)
+        self.creer_travail(date_travail='2025-09-12', quantite=100, prix_unitaire=500)
+        donnees = self.get('rapport/apercu/?periode=2025-09')
+        self.assertEqual([f['nom'] for f in donnees['feuilles']], ['Rapport du mois', 'Bilan financier', 'Campements', 'Blocs', 'Travaux',
+                                                                   'Dépenses', 'Achats particuliers', 'Stock'])
+        self.assertEqual(donnees['periode'], 'Septembre 2025')
+        self.assertTrue(donnees['indicateurs'][0]['valeurs'])
+        depenses = next(f for f in donnees['feuilles'] if f['nom'] == 'Dépenses')['tableaux'][0]
+        self.assertIn('Gasoil tracteur', [c for ligne in depenses['lignes'] for c in ligne])
+        self.assertIn('10/09/2025', [c for ligne in depenses['lignes'] for c in ligne])
+        self.assertEqual(depenses['colonnes'][0], {'titre': 'Date', 'alignement': 'centre'})
+        self.assertLessEqual(len(depenses['lignes']), 8)
+        self.assertEqual(self.client.get('/api/v1/rapport/apercu/?periode=2025-13').status_code, 400)
 
     def test_excel_rattache_les_donnees_au_campement_responsable_et_bloc(self):
         self.creer_travail(date_travail=AUJ)
@@ -91,9 +107,24 @@ class FinancesTests(ApiTestCase):
         self.depense('Gasoil', date=AUJ, montant=2500)
         _, textes, _ = lire_classeur(self.client.get(f'/api/v1/rapport/?periode={AUJ[:7]}').content)
         self.assertIn(self.responsable.nom_complet, textes)
-        for titre in ('Responsable du campement', 'Dépenses plantation et prévisions', 'Dépenses par activité', 'Dépenses par campement',
-                      'Hors travaux', 'Travaux des campements', 'Travaux et paiements des campements'):
+        for titre in ('Responsable', 'Dépenses par rubrique et catégorie', 'Dépenses par campement', 'Situation des campements',
+                      'Paiements versés aux responsables', 'Total des charges'):
             self.assertIn(titre, textes)
+
+    def test_classeur_grandes_bases_avec_filtres_et_rapport_en_cellules_fusionnees(self):
+        """1er déc. 2026 : une grande base à plat par feuille avec filtres ; le rapport du mois en cellules fusionnées colorées."""
+        self.depense('Gasoil tracteur', date=AUJ, montant=7000)
+        self.creer_travail(date_travail=AUJ, quantite=100, prix_unitaire=500)
+        noms, _, feuilles = lire_classeur(self.client.get(f'/api/v1/rapport/?periode={AUJ[:7]}').content)
+        self.assertNotIn('Journal', noms)
+        self.assertIn('<mergeCell ', feuilles['Rapport du mois'])
+        self.assertNotIn('<autoFilter', feuilles['Rapport du mois'])
+        for nom in ('Blocs', 'Travaux', 'Dépenses'):
+            self.assertIn('<autoFilter', feuilles[nom], nom)  # une seule base, un filtre
+        for nom in ('Campements', 'Bilan financier'):
+            self.assertIn('<tablePart ', feuilles[nom], nom)  # deux tableaux : chacun son filtre
+        # Blocs : tous les campements dans la même base (une colonne Campement), pas un tableau par campement
+        self.assertEqual(feuilles['Blocs'].count('<autoFilter'), 1)
 
     def test_excel_sans_paiement_annule(self):
         self.creer_travail(date_travail=AUJ)
@@ -101,8 +132,8 @@ class FinancesTests(ApiTestCase):
         autre = self.payer(2000)
         self.post(f"paiements-campement/{autre['id']}/annuler/", {}, status=200)
         _, _, feuilles = lire_classeur(self.client.get(f"/api/v1/rapport/?periode={AUJ[:7]}").content)
-        self.assertIn('<v>3000</v>', feuilles['Paiements campements'])
-        self.assertNotIn('<v>2000</v>', feuilles['Paiements campements'])
+        self.assertIn('<v>3000</v>', feuilles['Campements'])
+        self.assertNotIn('<v>2000</v>', feuilles['Campements'])
 
 
     def test_le_code_du_bloc_n_est_jamais_affiche(self):
@@ -135,8 +166,9 @@ class FinancesTests(ApiTestCase):
         commune = self.post('depenses/', {**base, 'campement_id': None, 'date': HIER})
         self.assertEqual((commune['campement_id'], commune['campement_nom'], commune['rubrique']), (None, 'Tous les campements', 'PREVISIONS'))
         # Elle compte dans le total de l'exploitation, pas dans celui d'un campement
-        total = self.get('tableau-de-bord/')['kpis']['totalDepenses']
-        un_campement = self.get(f"tableau-de-bord/?campement_id={self.campement['id']}")['kpis']['totalDepenses']
+        # (le mois de la dépense est demandé : le 1er du mois, « hier » est dans le mois précédent)
+        total = self.get(f"tableau-de-bord/?periode={HIER[:7]}")['kpis']['totalDepenses']
+        un_campement = self.get(f"tableau-de-bord/?periode={HIER[:7]}&campement_id={self.campement['id']}")['kpis']['totalDepenses']
         self.assertEqual(total - un_campement, 10000.0)
         for systeme in (CategorieDepense.achat_particuliers(), CategorieDepense.salaires()):
             self.assertIn('categorie_id', self.post('depenses/', {**base, 'categorie_id': systeme.pk, 'date': HIER}, status=400))

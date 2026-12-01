@@ -2,13 +2,15 @@
 // (4xx/5xx) ou erreur JavaScript.
 // Usage : node balayage_pages.mjs   (serveurs de test lancés, base de démonstration chargée)
 import puppeteer from 'puppeteer-core';
+const MDP_DEMO = process.env.ALLAKRO_DEMO_MOT_DE_PASSE;
+if (!MDP_DEMO) { console.error('Définissez la variable d\'environnement ALLAKRO_DEMO_MOT_DE_PASSE (mot de passe du compte de démonstration).'); process.exit(1); }
 
 const BASE = 'http://localhost:5180';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const PAGES = ['dashboard', 'plantations', 'campements', 'blocs', 'exploitation', 'travaux', 'types-travaux',
   'depenses', 'categories', 'stock', 'particuliers', 'bilan', 'rapports', 'journal', 'parametres'];
 const COMPTES = [
-  { nom: 'Superviseur', email: 'admin@allakro.com', mdp: 'Allakro@2025' },
+  { nom: 'Superviseur', email: 'admin@allakro.com', mdp: MDP_DEMO },
 ];
 
 const navigateur = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });

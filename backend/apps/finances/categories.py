@@ -12,11 +12,12 @@ CATEGORIES_PAR_DEFAUT = [
     ('Engrais', PLANTATION),
     ('Matériel et outillage', PLANTATION),
     ('Entretien et réparations', PLANTATION),
-    # Prévisions, comme la feuille du client : loyer, carburant, communication, entretien (puis transport et nourriture)
+    # Prévisions : carburant, loyer, communication, équipement (puis transport et nourriture). L'entretien est une dépense
+    # de plantation (1er déc. 2026). Une catégorie déjà présente garde sa rubrique.
     ('Loyer', PREVISIONS),
     ('Carburant', PREVISIONS),
     ('Communication', PREVISIONS),
-    ('Entretien', PREVISIONS),
+    ('Équipement', PREVISIONS),
     ('Transport', PREVISIONS),
     ('Nourriture', PREVISIONS),
 ]

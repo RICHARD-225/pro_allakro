@@ -4,6 +4,8 @@ import puppeteer from 'puppeteer-core';
 import { mkdirSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+const MDP_DEMO = process.env.ALLAKRO_DEMO_MOT_DE_PASSE;
+if (!MDP_DEMO) { console.error('Définissez la variable d\'environnement ALLAKRO_DEMO_MOT_DE_PASSE (mot de passe du compte de démonstration).'); process.exit(1); }
 
 const DOSSIER = dirname(fileURLToPath(import.meta.url));
 const BASE = process.argv[2] || 'http://localhost:5180';
@@ -219,7 +221,7 @@ const connexion = async (email, motDePasse) => {
 // ================================================================== Superviseur (compte principal)
 let contexte = {};
 await etape('Connexion Superviseur', async () => {
-  await connexion('admin@allakro.com', 'Allakro@2025');
+  await connexion('admin@allakro.com', MDP_DEMO);
   ok('Connexion Superviseur', await page.evaluate(() => location.pathname));
 });
 
@@ -270,14 +272,21 @@ await etape('Gestion du quotidien : barre commune, liste des campements, fiche, 
   for (const [chemin, onglet] of [['/travaux', 'Travaux'], ['/depenses', 'Dépenses']]) {
     await aller(chemin);
     await pause(700);
-    const actif = await page.evaluate(() => document.querySelector('nav[aria-label="Gestion du quotidien"] [role=tab].text-forest-700')?.textContent.trim());
+    const actif = await page.evaluate(() => document.querySelector('nav[aria-label="Gestion du quotidien"] [role=tab][aria-current=page]')?.textContent.trim());
     verifier(actif === onglet, `${onglet} : onglet de la barre actif (page aussi dans le menu latéral)`, String(actif));
   }
 
   // Liste des campements : essentiel et situation du mois sur chaque ligne
+  // (le choix Cartes / Liste est mémorisé dans le navigateur : on repart de la présentation par défaut)
+  await page.evaluate(() => { try { localStorage.removeItem('allakro.vue-campements'); } catch { /* ignoré */ } });
   await aller('/campements');
   await pause(1200);
   const api5 = (await api('GET', '/campements-apercu/')).donnees;
+  // Cartes par défaut (30 nov. 2026) : une carte par campement ; puis la liste en tableau
+  const nbCartes = await page.evaluate(() => document.querySelectorAll('[data-testid=carte-campement]').length);
+  verifier(nbCartes === api5.campements.length, 'Campements : une carte par campement (présentation par défaut)', String(nbCartes));
+  await page.click('[data-testid=vue-liste]');
+  await pause(500);
   const lignes = await page.evaluate(() => [...document.querySelectorAll('main table tbody tr')].map((x) => x.innerText.replace(/\s+/g, ' ')));
   verifier(lignes.length === api5.campements.length && lignes.every((l) => /bloc/.test(l) && /FCFA/.test(l) && /plants/.test(l)),
     'Campements : une ligne par campement (responsable, blocs, plants, montants du mois)', String(lignes.length));
@@ -709,12 +718,12 @@ await etape('Dépenses : origine, création, modification, suppression', async (
   await cliquerBouton('Nouvelle dépense', { dansDialogue: false });
   const ordre = await page.evaluate(() => [...[...document.querySelectorAll('[role=dialog]')].pop().querySelectorAll('legend')].map((l) => l.textContent.trim()));
   verifier(ordre.join('|') === '1 · Quoi|2 · Combien|3 · Où et quand', 'Formulaire en trois étapes dans l’ordre : quoi, combien, où et quand', ordre.join(' | '));
-  const rubriqueCochee = () => page.evaluate(() => [...[...document.querySelectorAll('[role=dialog]')].pop().querySelectorAll('[role=radio]')].find((b) => b.getAttribute('aria-checked') === 'true')?.textContent.trim());
-  verifier((await rubriqueCochee()) === 'Dépenses plantation', 'Rubrique par défaut : Dépenses plantation', await rubriqueCochee());
+  verifier(await page.evaluate(() => ![...document.querySelectorAll('[role=dialog] button')].some((b) => /Prévision/.test(b.textContent)) && ![...document.querySelectorAll('[role=dialog] [role=radio]')].length),
+    'Formulaire : aucun bouton « Prévision » (toutes les dépenses se gèrent ensemble)');
   await remplir('Désignation', 'Prévision E2E');
   await remplir('Catégorie', 'Carburant');
   await pause(300);
-  verifier((await rubriqueCochee()) === 'Prévisions', 'Catégorie « Carburant » : la rubrique passe toute seule à Prévisions', await rubriqueCochee());
+  verifier((await dialogueTexte()).includes('Rubrique du rapport : Prévisions'), 'Catégorie « Carburant » : la rubrique Prévisions est rappelée sous le champ');
   await remplir('Prix (FCFA / unité)', '30000');
   await choisir('Campement', 'Tous les campements');
   await cliquerBouton('Enregistrer', { exact: true });
@@ -776,6 +785,13 @@ await etape('Achats particuliers : reçu, modification, suppression', async () =
   await cliquerBouton('Enregistrer', { exact: true });
   await attendreReseau();
   verifier((await dialogueTexte()).includes('Achat enregistré'), 'Achat : confirmation affichée');
+  // Aperçu du reçu (1er déc. 2026) : le PDF s'affiche dans une fenêtre avant d'être téléchargé
+  await cliquerBouton('Aperçu', { exact: true });
+  await page.waitForSelector('[data-testid=apercu-pdf]', { timeout: 15000 }).catch(() => null);
+  verifier(await page.evaluate(() => !!document.querySelector('[data-testid=apercu-pdf]')), 'Achat : aperçu du reçu affiché avant téléchargement');
+  await page.keyboard.press('Escape');
+  await pause(500);
+  verifier(!(await page.evaluate(() => !!document.querySelector('[data-testid=apercu-pdf]'))) && (await dialogueTexte()).includes('Achat enregistré'), 'Achat : l’aperçu se ferme, la confirmation reste');
   await cliquerBouton('Télécharger le reçu', {});
   const fichier = await attendreFichier('Recu_ACH');
   verifier(!!fichier, 'Achat : reçu PDF téléchargé', fichier || fichiersTelecharges().join(','));
@@ -832,8 +848,18 @@ await etape('Travaux : fiche d’une saisie, annulation, rétablissement, suppre
   await page.evaluate(() => [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes('Essai E2E annulation')).click());
   await pause(800);
   const fiche = await dialogueTexte();
-  verifier(fiche.includes('40 000 FCFA') && fiche.includes('Paiement du campement') && !/Équipe|Rémunération/.test(fiche),
-    'Fiche : quantité × prix = montant, renvoi au paiement du campement', fiche.slice(0, 160).replace(/\n/g, ' '));
+  // Saisie créée par l'API simple : pas de paiement automatique → le texte renvoie au compte du campement
+  verifier(fiche.includes('40 000 FCFA') && fiche.includes('compte du campement') && !fiche.includes('Paiement du campement') && !/Équipe|Rémunération/.test(fiche),
+    'Fiche : quantité × prix = montant, plus de bouton « Paiement du campement »', fiche.slice(0, 160).replace(/\n/g, ' '));
+  // Saisie payée (faite par le formulaire) : « payée à l'enregistrement »
+  await page.keyboard.press('Escape'); await pause(400);
+  await page.evaluate(() => [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && /Payée/.test(x.innerText)).click());
+  await pause(800);
+  const fichePayee = await dialogueTexte();
+  verifier(fichePayee.includes("payée à l'enregistrement") && !fichePayee.includes('Paiement du campement'), 'Fiche d’une saisie payée : « payée à l’enregistrement »', fichePayee.slice(-140).replace(/\n/g, ' '));
+  await page.keyboard.press('Escape'); await pause(400);
+  await page.evaluate(() => [...document.querySelectorAll('table tbody tr')].find((x) => x.offsetParent && x.innerText.includes('Essai E2E annulation')).click());
+  await pause(800);
   await ecran('10_fiche_travail');
   await page.evaluate(() => [...document.querySelectorAll('[role=dialog] button[aria-label="Plus d\'actions"]')].pop().click());
   await pause(300);
@@ -1101,7 +1127,7 @@ await etape('Dépenses : filtre de période (écran et API)', async () => {
 
 // ------------------------------------------------------------------ Mobile et thème sombre
 await etape('Accessibilité : le focus clavier reste dans la fenêtre ouverte', async () => {
-  await connexion('admin@allakro.com', 'Allakro@2025');
+  await connexion('admin@allakro.com', MDP_DEMO);
   await aller('/depenses');
   await page.evaluate(() => [...document.querySelectorAll('main button')].find((b) => b.textContent.includes('Nouvelle dépense')).focus());
   await cliquerBouton('Nouvelle dépense', { dansDialogue: false });
@@ -1169,7 +1195,7 @@ await etape('Compte unique : ancien compte de responsable refusé ; sécurité d
   // L'ancien compte de responsable de la démonstration n'existe plus : seul le Superviseur se connecte
   const ancien = await api('POST', '/auth/login/', { username: 'k.jean@allakro.com', password: 'Superviseur@2025' });
   verifier(ancien.statut === 401, 'Ancien compte de responsable : connexion refusée', String(ancien.statut));
-  await connexion('admin@allakro.com', 'Allakro@2025');
+  await connexion('admin@allakro.com', MDP_DEMO);
   const moi = (await api('GET', '/auth/me/')).donnees;
   // Sécurité du navigateur : le jeton de session n'est pas lisible par les scripts de la page
   const lisibles = await page.evaluate(() => document.cookie);

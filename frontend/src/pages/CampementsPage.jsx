@@ -1,21 +1,26 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { TreePine, Plus, MapPin, Leaf, Wallet, Hourglass, CheckCircle2, Receipt, Phone } from 'lucide-react';
+import { TreePine, Plus, MapPin, Leaf, Wallet, Hourglass, CheckCircle2, Receipt, Phone, LayoutGrid, List } from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
 import CampementModal from '@/components/exploitation/CampementModal';
+import CarteCampement from '@/components/exploitation/CarteCampement';
 import VignetteCampement from '@/components/VignetteCampement';
 import RowActions from '@/components/RowActions';
-import { DataTable, Badge, Button, ErrorState, KpiGrid } from '@/components/ui';
+import { DataTable, Badge, Button, ErrorState, KpiGrid, SearchBar } from '@/components/ui';
 import { useSuppression } from '@/hooks/useSuppression';
 import { apercuCampementsService, campementsService, plantationsService } from '@/services';
 import { formatFCFA, formatNumber, formatPeriode } from '@/utils/format';
+
+const CLE_VUE = 'allakro.vue-campements';
+const lireVue = () => { try { return localStorage.getItem(CLE_VUE) === 'liste' ? 'liste' : 'cartes'; } catch { return 'cartes'; } };
+const normaliser = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 const somme = (lignes, cle) => lignes.reduce((t, c) => t + Number(c[cle] || 0), 0);
 
 /**
  * Campements (21 nov. 2026) : la liste montre, pour chaque campement, l'essentiel (responsable, blocs, superficie, plants)
  * et sa situation du mois (travaux, dépenses, payé, reste à payer). Un clic ouvre la fiche : statistiques, travaux et
- * résumé des mois passés.
+ * résumé des mois passés. Deux présentations (30 nov. 2026) : des cartes (par défaut) ou la liste ; le choix est mémorisé.
  */
 export default function CampementsPage() {
   const navigate = useNavigate();
@@ -25,6 +30,8 @@ export default function CampementsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [edition, setEdition] = useState(null);
+  const [vue, setVue] = useState(lireVue);
+  const [recherche, setRecherche] = useState('');
 
   const charger = useCallback(() => apercuCampementsService.liste()
     .then((r) => { setData(r.campements); setPeriode(r.periode); })
@@ -43,6 +50,8 @@ export default function CampementsPage() {
     succes: (row) => `Campement ${row.nom} supprimé`,
   });
 
+  const choisirVue = (v) => { setVue(v); try { localStorage.setItem(CLE_VUE, v); } catch { /* le choix n'est simplement pas mémorisé */ } };
+  const visibles = data.filter((c) => !recherche || [c.nom, c.plantation_nom, c.responsable_nom].some((x) => normaliser(x).includes(normaliser(recherche))));
   const ouvrir = (campement = null) => setEdition(campement || 'nouveau');
   const mois = periode ? formatPeriode(periode) : 'ce mois';
 
@@ -106,16 +115,45 @@ export default function CampementsPage() {
         { label: 'Payé dans le mois', value: formatNumber(somme(data, 'paye_mois')), unit: 'FCFA', icon: CheckCircle2, accent: 'leaf' },
         { label: 'Reste à payer', value: formatNumber(somme(data, 'reste')), unit: 'FCFA', icon: Hourglass, accent: 'earth' },
       ]} />
-      <DataTable
-        columns={columns}
-        data={data}
-        loading={loading}
-        searchPlaceholder="Rechercher un campement..."
-        searchKeys={['nom', 'plantation_nom', 'responsable_nom']}
-        onRowClick={(row) => navigate(`/campements/${row.id}`)}
-        actions={ActionsCell}
-        emptyAction={<Button size="sm" onClick={() => ouvrir()}><Plus size={14} /> Nouveau campement</Button>}
-      />
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        {vue === 'cartes' && <SearchBar value={recherche} onChange={setRecherche} placeholder="Rechercher..." className="min-w-0 flex-1 sm:max-w-xs" />}
+        <div className="ml-auto inline-flex rounded-xl border border-ink-200 bg-white p-0.5" role="group" aria-label="Présentation">
+          {[['cartes', 'Cartes', LayoutGrid], ['liste', 'Liste', List]].map(([cle, label, Icone]) => (
+            <button key={cle} type="button" aria-pressed={vue === cle} onClick={() => choisirVue(cle)} data-testid={`vue-${cle}`}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${vue === cle ? 'bg-forest-700 text-white' : 'text-ink-600 hover:bg-forest-50'}`}>
+              <Icone size={15} />{label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {vue === 'cartes' ? (
+        loading ? (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="card h-72 animate-pulse bg-ink-50" />)}</div>
+        ) : visibles.length === 0 ? (
+          <div className="card px-4 py-12 text-center">
+            <p className="text-sm font-medium text-ink-700">{recherche ? `Aucun résultat pour « ${recherche} »` : 'Aucun campement'}</p>
+            {!recherche && <div className="mt-3"><Button size="sm" onClick={() => ouvrir()}><Plus size={14} /> Nouveau campement</Button></div>}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3" data-testid="cartes-campements">
+            {visibles.map((c) => (
+              <CarteCampement key={c.id} campement={c} mois={mois} onOuvrir={() => navigate(`/campements/${c.id}`)}
+                onModifier={() => ouvrir(c)} onSupprimer={() => demander(c)} />
+            ))}
+          </div>
+        )
+      ) : (
+        <DataTable
+          columns={columns}
+          data={data}
+          loading={loading}
+          searchPlaceholder="Rechercher un campement..."
+          searchKeys={['nom', 'plantation_nom', 'responsable_nom']}
+          onRowClick={(row) => navigate(`/campements/${row.id}`)}
+          actions={ActionsCell}
+          emptyAction={<Button size="sm" onClick={() => ouvrir()}><Plus size={14} /> Nouveau campement</Button>}
+        />
+      )}
       {dialogue}
 
       <CampementModal

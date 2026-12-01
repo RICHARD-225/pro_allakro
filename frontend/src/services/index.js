@@ -29,6 +29,8 @@ export const apercuCampementsService = {
   liste: () => api.get('/campements-apercu/'),
   resume: (id) => api.get(`/campements-apercu/${id}/`),
 };
+// Situation de chaque bloc (travaux du mois, activités, dernière saisie) : pour la ligne du bloc
+export const apercuBlocsService = { liste: (params) => api.get('/blocs-apercu/', params) };
 // Liste d'unités réutilisable (travaux, achats) ; unité par défaut : ha
 export const unitesService = { getAll: () => api.get('/unites/') };
 
@@ -59,6 +61,7 @@ export const depensesService = {
 export const rapportMoisService = {
   get: (params) => api.get('/rapport-mois/', params),
   telechargerPdf: (params) => api.download('/rapport-mois/pdf/', params),
+  voirPdf: (params) => api.blob('/rapport-mois/pdf/', params),
 };
 // « Fait à … » et signataire des rapports imprimés : réglés une fois (Paramètres), enregistrés sur le serveur
 export const reglagesRapportsService = {
@@ -72,13 +75,17 @@ export const paiementsCampementService = {
   annuler: (id, motif = '') => api.post(`/paiements-campement/${id}/annuler/`, { motif }),
   reactiver: (id) => api.post(`/paiements-campement/${id}/reactiver/`),
   telechargerRecu: (id) => api.download(`/paiements-campement/${id}/recu/`),
+  voirRecu: (id) => api.blob(`/paiements-campement/${id}/recu/`),
   etat: (params) => api.get('/etat-campements/', params),
   // Compte d'un campement : dû, payé, reste, situation de chaque mois et tous ses paiements ; relevé PDF pour le responsable
   compte: (campementId) => api.get(`/compte-campement/${campementId}/`),
   telechargerReleve: (campementId, params) => api.download(`/compte-campement/${campementId}/releve/`, params),
+  voirReleve: (campementId, params) => api.blob(`/compte-campement/${campementId}/releve/`, params),
   // Relevés de tous les campements actifs dans un seul PDF
   telechargerReleves: (params) => api.download('/releves-campements/', params),
+  voirReleves: (params) => api.blob('/releves-campements/', params),
   telechargerFicheTravaux: (params) => api.download('/fiche-travaux/', params),
+  voirFicheTravaux: (params) => api.blob('/fiche-travaux/', params),
 };
 // Notifications du compte (cloche de l'en-tête)
 export const notificationsService = {
@@ -98,6 +105,8 @@ export const dashboardService = {
 export const rapportsService = {
   // Télécharge le rapport de gestion Excel (une feuille par thème) ; renvoie le nom du fichier
   telecharger: (params) => api.download('/rapport/', params),
+  // Contenu du classeur (premières lignes de chaque feuille), pour l'aperçu à l'écran
+  apercu: (params) => api.get('/rapport/apercu/', params),
 };
 
 // Stock
@@ -110,6 +119,7 @@ export const achatsParticuliersService = {
   ...resource('achats-particuliers'),
   payer: (id, data) => api.post(`/achats-particuliers/${id}/payer/`, data),
   telechargerRecu: (id) => api.download(`/achats-particuliers/${id}/recu/`),
+  voirRecu: (id) => api.blob(`/achats-particuliers/${id}/recu/`),
 };
 
 // Administration (refonte client : un seul compte, plus de gestion des utilisateurs)

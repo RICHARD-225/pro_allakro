@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Wallet, CheckCircle2, History, Hourglass, FileDown, Ban, RotateCcw } from 'lucide-react';
+import { Wallet, CheckCircle2, History, Hourglass, FileDown, Eye, Ban, RotateCcw } from 'lucide-react';
 import { Button, Card, ChartCard, KpiGrid, BarresHorizontales } from '@/components/ui';
+import { useApercuPdf } from '@/components/rapports/ApercuPdf';
 import { paiementsCampementService } from '@/services';
 import { useStyleGraphique } from '@/hooks/useStyleGraphique';
 import { useSuppression } from '@/hooks/useSuppression';
@@ -21,6 +22,7 @@ const TD = 'px-3 py-2.5 whitespace-nowrap';
 export default function EtatCampements({ periode, campementId }) {
   const style = useStyleGraphique();
   const toast = useToast();
+  const { voir, dialogue: apercuRecu } = useApercuPdf();
   const [etat, setEtat] = useState(null);
   const [erreur, setErreur] = useState(false);
 
@@ -182,6 +184,9 @@ export default function EtatCampements({ periode, campementId }) {
                 </div>
                 <span className="font-semibold tabular-nums text-ink-800">{formatFCFA(p.montant)}</span>
                 <div className="flex gap-2">
+                  <Button size="sm" variant="outline" onClick={() => voir(`Reçu du ${formatDate(p.date)}`, () => paiementsCampementService.voirRecu(p.id))}>
+                    <Eye size={14} /> Aperçu
+                  </Button>
                   <Button size="sm" variant="outline" onClick={() => paiementsCampementService.telechargerRecu(p.id).catch((err) => showServerErrors(err, { toast }))}>
                     <FileDown size={14} /> Reçu
                   </Button>
@@ -195,6 +200,7 @@ export default function EtatCampements({ periode, campementId }) {
       </Card>
 
       {dialogue}
+      {apercuRecu}
     </section>
   );
 }

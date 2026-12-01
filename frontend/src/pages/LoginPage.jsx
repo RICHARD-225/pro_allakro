@@ -27,12 +27,6 @@ export default function LoginPage() {
     }
   };
 
-  // Comptes créés par `python manage.py seed_allakro` (affichés uniquement en développement)
-  const fillDemo = () => {
-    setEmail('admin@allakro.com');
-    setPassword('Allakro@2025');
-  };
-
   return (
     <div className="animate-fade-in-up">
       <h2 className="text-xl font-bold text-ink-800 mb-1">Connexion</h2>
@@ -114,20 +108,6 @@ export default function LoginPage() {
         </Button>
       </form>
 
-      {/* Demo accounts */}
-      {import.meta.env.DEV && (
-      <div className="mt-6 pt-5 border-t border-ink-100">
-        <p className="text-xs text-ink-500 text-center mb-3">Compte de démonstration (développement) :</p>
-        <div className="grid grid-cols-1 gap-2">
-          <button
-            onClick={fillDemo}
-            className="px-3 py-2 text-xs font-medium rounded-lg border border-ink-200 hover:border-forest-300 hover:bg-forest-50/50 transition-colors text-ink-600"
-          >
-            Superviseur
-          </button>
-        </div>
-      </div>
-      )}
     </div>
   );
 }

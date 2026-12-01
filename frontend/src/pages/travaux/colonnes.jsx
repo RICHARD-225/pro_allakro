@@ -3,7 +3,7 @@ import { formatFCFA, formatDate, formatPrix, formatQuantite } from '@/utils/form
 import { STATUT_DEPENSE_LABELS, STATUT_TRAVAIL_LABELS } from '@/constants';
 
 
-// Colonnes du tableau des travaux (saisies d'activité) : le paiement se fait par campement, dans le Bilan mensuel
+// Colonnes du tableau des travaux (saisies d'activité) : une saisie est payée à l'enregistrement
 export const colonnesTravaux = [
   {
     key: 'activite', header: 'Activité', sortable: true,

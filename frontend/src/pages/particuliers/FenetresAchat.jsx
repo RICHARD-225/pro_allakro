@@ -1,4 +1,4 @@
-import { CheckCircle2, FileDown } from 'lucide-react';
+import { CheckCircle2, Eye, FileDown } from 'lucide-react';
 import { Button, Input, Modal, Select } from '@/components/ui';
 import { formatFCFA, formatNumber } from '@/utils/format';
 import { today } from '@/utils/errors';
@@ -46,7 +46,7 @@ export function ReglementAchat({ achat, reglement, setReglement, erreurs, saving
 }
 
 /** Confirmation après l'enregistrement d'un achat, avec le reçu PDF. */
-export function AchatEnregistre({ achat, telechargement, onClose, onRecu }) {
+export function AchatEnregistre({ achat, telechargement, onClose, onRecu, onApercu }) {
   return (
     <Modal
       open={!!achat}
@@ -56,6 +56,7 @@ export function AchatEnregistre({ achat, telechargement, onClose, onRecu }) {
       footer={
         <>
           <Button variant="outline" onClick={() => onClose()}>Fermer</Button>
+          {onApercu && <Button variant="outline" onClick={() => onApercu(achat)}><Eye size={15} /> Aperçu</Button>}
           <Button onClick={() => onRecu(achat)} loading={telechargement === achat?.id}>
             {telechargement !== achat?.id && <FileDown size={15} />} Télécharger le reçu
           </Button>

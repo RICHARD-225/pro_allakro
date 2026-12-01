@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 
 // Politique de sécurité du contenu (CSP) de la version de production : aucun script en ligne ni venu d'ailleurs, aucune
-// connexion hors de l'application, aucun objet ou cadre. Les styles en ligne (attributs style de React et des graphiques) restent permis.
+// connexion hors de l'application, aucun objet ; les cadres ne montrent que des documents créés par la page elle-même (blob:), pour l'aperçu des PDF. Les styles en ligne (attributs style de React et des graphiques) restent permis.
 // L'en-tête HTTP équivalent (avec frame-ancestors) est posé par le serveur web : voir deploy/nginx.conf.
 const CSP = [
   "default-src 'self'",
@@ -15,6 +15,7 @@ const CSP = [
   "worker-src 'self'",
   "manifest-src 'self'",
   "object-src 'none'",
+  "frame-src 'self' blob:",
   "base-uri 'self'",
   "form-action 'self'",
 ].join('; ');

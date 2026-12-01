@@ -3,11 +3,10 @@ Rapport du mois, sur le modèle de la feuille du client « Rapport du mois de �
 
   Rubriques | Désignations | Coûts unitaires | Nombres | (unité) | Coûts totaux | Coût / rubrique | Cumul
 
-- Rubriques : « Dépenses plantation » et « Prévisions » (rubrique choisie sur chaque catégorie de dépense ; travaux et
-  achats aux particuliers sont des dépenses plantation).
-- Dans une rubrique, les lignes sont rangées par catégorie (bandes de couleur) : Dépenses plantation commence par
-  « Salaires », puis les autres catégories, puis les travaux des campements (une ligne par activité) et les achats aux
-  particuliers ; Prévisions : Carburant, Loyer, Communication, Entretien, puis les autres.
+- Rubriques : « Dépenses plantation » et « Prévisions » (rubrique choisie sur chaque catégorie de dépense). Dépenses plantation :
+  Travaux des campements (une ligne par activité), Salaires, Achats aux particuliers (un seul cumul), puis les autres
+  catégories (entretien…). Prévisions : Carburant, Loyer, Communication, Équipement, puis les autres.
+- Dans une rubrique, les lignes sont rangées par catégorie (bandes de couleur).
 - « Coût / rubrique » : un total pour toute la rubrique « Dépenses plantation » ; un total par catégorie dans « Prévisions »
   (comme la feuille du client). « Cumul » : un seul total, celui de tout le tableau.
 - Pied : « Fait à …, le … » et le signataire (réglés dans les Paramètres), puis la situation des campements. Pas de cumul
@@ -29,12 +28,16 @@ from . import campements as regles_campements
 from .models import CategorieDepense, Depense
 
 ZERO = Decimal('0')
+# Deux rubriques (rubrique choisie sur chaque catégorie de dépense) : « Dépenses plantation » (travaux, salaires, achats aux
+# particuliers, entretien…) puis « Prévisions » (carburant, loyer, communication, équipement…).
 ORDRE_RUBRIQUES = [CategorieDepense.Rubrique.PLANTATION, CategorieDepense.Rubrique.PREVISIONS]
-# Catégories en tête de leur rubrique (comme la feuille du client) ; les travaux et les achats aux particuliers closent la liste
+# Catégories en tête de leur rubrique, dans cet ordre (1er déc. 2026) : Dépenses plantation commence par les travaux, puis les
+# salaires, puis les achats aux particuliers ; Prévisions par carburant, loyer, communication, équipement.
+# Clés de `cle_comparaison` (majuscules, sans accents).
 PRIORITE = {
-    CategorieDepense.Rubrique.PLANTATION: ['SALAIRES'],
-    CategorieDepense.Rubrique.PREVISIONS: ['CARBURANT', 'LOYER', 'COMMUNICATION', 'ENTRETIEN'],
-}  # clés de `cle_comparaison` (majuscules, sans accents)
+    CategorieDepense.Rubrique.PREVISIONS: ['CARBURANT', 'LOYER', 'COMMUNICATION', 'EQUIPEMENT'],
+}
+LIBELLE_ACHATS = 'Achats aux particuliers'
 MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
 
 
@@ -54,10 +57,8 @@ def _elements(depense):
         return _ligne(travail.activite_libelle, travail.unite, travail.quantite, travail.prix_unitaire, depense.montant_total)
     achat = getattr(depense, 'achat_particulier', None)
     if achat is not None:
-        nom = f"{achat.particulier} — {achat.designation}"
-        if depense.montant_total == achat.montant_total:
-            return _ligne(nom, achat.unite_poids, achat.poids, achat.prix_unitaire, depense.montant_total)
-        ligne = _ligne(f"{nom} (acompte)", '', 0, 0, depense.montant_total)  # payé en partie : seul le versé compte
+        # Les achats aux particuliers se cumulent en une seule ligne (seul le versé compte pour un achat payé en partie)
+        ligne = _ligne(LIBELLE_ACHATS, '', 0, 0, depense.montant_total)
         ligne['sans_detail'] = True
         return ligne
     return _ligne(depense.designation, depense.unite, depense.quantite, depense.prix_unitaire, depense.montant_total)
@@ -99,14 +100,16 @@ def _rubrique_de(categorie):
 
 
 def _rang(categorie, rubrique):
-    """Place d'une catégorie dans sa rubrique : celles de PRIORITE d'abord, puis les autres par nom, puis travaux et achats."""
+    """Place d'une catégorie dans sa rubrique : travaux, salaires, achats aux particuliers, puis celles de PRIORITE, puis les autres par nom."""
     if categorie.code == CategorieDepense.CODE_TRAVAUX:
-        return (2, '')
-    if categorie.code == CategorieDepense.CODE_ACHAT_PARTICULIERS:
-        return (3, '')
+        return (0, '0')
     cle = cle_comparaison(categorie.libelle)
+    if rubrique == CategorieDepense.Rubrique.PLANTATION and cle.startswith('SALAIRE'):
+        return (0, '1')
+    if categorie.code == CategorieDepense.CODE_ACHAT_PARTICULIERS:
+        return (0, '2')
     priorite = PRIORITE.get(rubrique, [])
-    return (0, str(priorite.index(cle)).zfill(2)) if cle in priorite else (1, cle)
+    return (1, str(priorite.index(cle)).zfill(2)) if cle in priorite else (2, cle)
 
 
 def rapport(p, periode, lieu='', signataire='', date_signature=None):
@@ -168,37 +171,59 @@ def en_json(donnees):
 
 # --- Feuille Excel (première feuille du rapport) ---
 
+# Couleurs de la feuille Excel (comme le PDF) : une teinte forte par rubrique (son nom, son total) et deux teintes douces qui
+# alternent d'une catégorie à l'autre. Dépenses plantation en vert, Prévisions en ambre.
+COULEURS_EXCEL = {
+    CategorieDepense.Rubrique.PLANTATION: ('#cfe6d3', ['#eef7ef', '#f8fcf8']),
+    CategorieDepense.Rubrique.PREVISIONS: ('#f2d9a6', ['#fcf1d9', '#fef9ec']),
+}
+GRIS_CUMUL = '#e4e8e4'
+
+
 def feuille(p):
+    """
+    Feuille Excel du rapport : le même tableau que le PDF. La rubrique, la catégorie, le coût par rubrique et le cumul sont des
+    cellules fusionnées en hauteur, colorées par rubrique et par catégorie pour faciliter la lecture.
+    """
     from apps.core.utils import periode_courante
 
     from .rapports.donnees import Colonne, Feuille, Tableau
 
     periode = p.periode or periode_courante()
     d = rapport(p, periode)
-    lignes = []
+    lignes, fonds, fusions = [], [], []
     for r in d['rubriques']:
-        premiere_rubrique = True
-        for g in r['groupes']:
+        fort, douces = COULEURS_EXCEL[r['code']]
+        debut_rubrique = len(lignes)
+        for numero, g in enumerate(r['groupes']):
+            fond = douces[numero % 2]
+            debut_groupe = len(lignes)
             for i, l in enumerate(g['lignes']):
                 if r['total_par_groupe']:
                     cout_rubrique = g['total'] if i == 0 else None
                 else:
-                    cout_rubrique = r['total'] if premiere_rubrique else None
-                lignes.append([r['nom'] if premiere_rubrique else '', g['nom'] if i == 0 else '', l['designation'],
+                    cout_rubrique = r['total'] if len(lignes) == debut_rubrique else None
+                lignes.append([r['nom'] if len(lignes) == debut_rubrique else '', g['nom'] if i == 0 else '', l['designation'],
                                l['cout_unitaire'], l['nombre'], l['unite_libelle'], l['cout_total'], cout_rubrique,
                                d['total'] if not lignes else None])
-                premiere_rubrique = False
+                fonds.append(fond)
+            fin_groupe = len(lignes) - 1
+            fusions.append({'col': 1, 'debut': debut_groupe, 'fin': fin_groupe, 'fond': fond, 'valeur': g['nom'], 'gras': True})
+            if r['total_par_groupe']:
+                fusions.append({'col': 7, 'debut': debut_groupe, 'fin': fin_groupe, 'fond': fond, 'valeur': g['total'], 'gras': True})
+        fin_rubrique = len(lignes) - 1
+        fusions.append({'col': 0, 'debut': debut_rubrique, 'fin': fin_rubrique, 'fond': fort, 'valeur': r['nom'], 'gras': True})
+        if not r['total_par_groupe']:
+            fusions.append({'col': 7, 'debut': debut_rubrique, 'fin': fin_rubrique, 'fond': fort, 'valeur': r['total'], 'gras': True})
+    if lignes:
+        fusions.append({'col': 8, 'debut': 0, 'fin': len(lignes) - 1, 'fond': GRIS_CUMUL, 'valeur': d['total'], 'gras': True, 'grand': True})
     colonnes = [Colonne('Rubrique'), Colonne('Catégorie'), Colonne('Désignation', 'long'), Colonne('Coût unitaire (FCFA)', 'montant'),
                 Colonne('Nombre', 'quantite'), Colonne('Unité', 'code'), Colonne('Coût total (FCFA)', 'montant', 'somme'),
                 Colonne('Coût / rubrique (FCFA)', 'montant'), Colonne('Cumul (FCFA)', 'montant')]
-    situation = [[c['nom'], c['responsable'], c['du_mois'], c['paye_mois'], c['reste_precedent'], c['reste']] for c in d['campements']]
     return Feuille('Rapport du mois', f"Rapport du mois de {d['mois_annee']}",
-                   "Dépenses du mois, rubrique par rubrique et catégorie par catégorie : coût unitaire × nombre = coût total.",
-                   [Tableau(colonnes, lignes, titre='Dépenses du mois', libelle_total='Total du mois', vide='Aucune dépense ce mois-ci.'),
-                    Tableau([Colonne('Campement'), Colonne('Responsable'), Colonne('Travaux du mois', 'montant', 'somme'),
-                             Colonne('Payé dans le mois', 'montant', 'somme'), Colonne('Reste des mois précédents', 'montant', 'somme'),
-                             Colonne('Reste à payer', 'montant', 'somme')], situation, titre='Situation des campements',
-                            vide='Aucun campement concerné ce mois-ci.')],
+                   "Dépenses du mois comme dans le rapport imprimé : rubrique, catégorie, coût unitaire × nombre = coût total, puis cumul.",
+                   [Tableau(colonnes, lignes, titre='', libelle_total='Total du mois', vide='Aucune dépense ce mois-ci.',
+                            fusions=fusions, fonds_lignes=fonds, filtrable=False)],
                    'finances')
 
 

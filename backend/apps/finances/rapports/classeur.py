@@ -23,6 +23,7 @@ TEXTE = '#383b38'
 GRIS = '#697069'
 GRIS_CLAIR = '#acb3ac'
 LIGNE = '#e7e9e7'
+BORDURE = '#bfc7bf'  # contour de toutes les cellules des tableaux
 BLANC = '#ffffff'
 
 COULEURS_THEMES = {
@@ -133,7 +134,7 @@ class RapportExcel:
         return self._styles[cle]
 
     def style_cellule(self, type_, valeur, **extra):
-        proprietes = {'align': ALIGNEMENTS.get(type_, 'left'), 'bottom': 1, 'bottom_color': LIGNE}
+        proprietes = {'align': ALIGNEMENTS.get(type_, 'left'), 'border': 1, 'border_color': BORDURE}
         if type_ in ('montant', 'quantite'):
             proprietes['num_format'] = FORMATS[type_ + ('_dec' if a_des_decimales(valeur) else '')]
         elif type_ in FORMATS:
@@ -184,7 +185,7 @@ class RapportExcel:
                 ws.set_row(ligne, 10)
                 ligne += 1
             ligne, entete = self.tableau(ws, ligne, tableau, filtre=unique)
-            if unique:
+            if unique and tableau.filtrable:
                 ligne_entete = entete
         echelle = None
         if sauts:
@@ -224,6 +225,22 @@ class RapportExcel:
         ws.set_row(3, 8)
         return 4
 
+    def style_entete(self, colonne):
+        alignement = 'right' if colonne.type in NUMERIQUES else ALIGNEMENTS.get(colonne.type, 'left')
+        return self.style(**avec_marge(dict(bold=True, font_color=BLANC, bg_color=VERT, text_wrap=True, align=alignement,
+                                            border=1, border_color=VERT)))
+
+    def fusionner(self, ws, premiere, fusion):
+        """Cellule fusionnée en hauteur (rubrique, catégorie, coût par rubrique, cumul), colorée pour la lecture."""
+        valeur = fusion['valeur']
+        proprietes = dict(bold=fusion.get('gras', False), bg_color=fusion['fond'], align='center', text_wrap=True,
+                          border=1, border_color=BORDURE, font_color=VERT_NUIT, font_size=14 if fusion.get('grand') else 11)
+        type_ = 'montant' if est_nombre(valeur) else 'texte'
+        debut, fin = premiere + fusion['debut'], premiere + fusion['fin']
+        if debut != fin:
+            ws.merge_range(debut, fusion['col'], fin, fusion['col'], '', self.style_cellule(type_, valeur, **proprietes))
+        self.ecrire(ws, debut, fusion['col'], valeur, type_, **proprietes)
+
     def tableau(self, ws, ligne, tableau, filtre=False):
         """Écrit un tableau à partir de `ligne` ; renvoie (ligne suivante, ligne d'en-tête)."""
         colonnes = tableau.colonnes
@@ -235,31 +252,39 @@ class RapportExcel:
 
         entete = ligne
         for c, colonne in enumerate(colonnes):
-            alignement = 'right' if colonne.type in NUMERIQUES else ALIGNEMENTS.get(colonne.type, 'left')
-            ws.write_string(ligne, c, colonne.titre, self.style(**avec_marge(dict(
-                bold=True, font_color=BLANC, bg_color=VERT, text_wrap=True, align=alignement, border=1, border_color=VERT))))
+            ws.write_string(ligne, c, colonne.titre, self.style_entete(colonne))
         ws.set_row(ligne, 30)
         ligne += 1
 
         if not tableau.lignes:
-            fmt = self.style(italic=True, font_color=GRIS, align='center', bottom=1, bottom_color=LIGNE)
+            fmt = self.style(italic=True, font_color=GRIS, align='center', border=1, border_color=BORDURE)
             ws.merge_range(ligne, 0, ligne, derniere_col, tableau.vide, fmt)
             ws.set_row(ligne, 24)
             return self.note(ws, ligne + 1, tableau), entete
 
         premiere = ligne
-        for valeurs in tableau.lignes:
+        for i, valeurs in enumerate(tableau.lignes):
+            fond = {'bg_color': tableau.fonds_lignes[i]} if tableau.fonds_lignes else {}
             for c, (colonne, valeur) in enumerate(zip(colonnes, valeurs)):
-                self.ecrire(ws, ligne, c, valeur, colonne.type)
+                self.ecrire(ws, ligne, c, valeur, colonne.type, **fond)
             ligne += 1
         derniere = ligne - 1
+        for fusion in tableau.fusions:
+            self.fusionner(ws, premiere, fusion)
 
-        # Lignes alternées (sauf colonnes de statut, déjà colorées)
-        for debut, fin in plages_sans_statut(colonnes):
-            ws.conditional_format(premiere, debut, derniere, fin,
-                                  {'type': 'formula', 'criteria': '=MOD(ROW(),2)=0', 'format': self.bande})
-        if filtre:
+        # Lignes alternées (sauf colonnes de statut, déjà colorées) ; un tableau colorié à la main garde ses couleurs
+        if not tableau.fonds_lignes:
+            for debut, fin in plages_sans_statut(colonnes):
+                ws.conditional_format(premiere, debut, derniere, fin,
+                                      {'type': 'formula', 'criteria': '=MOD(ROW(),2)=0', 'format': self.bande})
+        titres = [colonne.titre.lower() for colonne in colonnes]
+        if tableau.filtrable and not tableau.fusions and filtre:
             ws.autofilter(entete, 0, derniere, derniere_col)
+        elif tableau.filtrable and not tableau.fusions and all(titres) and len(set(titres)) == len(titres):
+            # Plusieurs tableaux sur une feuille : chacun devient un « tableau Excel » pour avoir ses propres filtres
+            ws.add_table(entete, 0, derniere, derniere_col, {
+                'style': None, 'autofilter': True, 'header_row': True,
+                'columns': [{'header': colonne.titre, 'header_format': self.style_entete(colonne)} for colonne in colonnes]})
         if any(colonne.total for colonne in colonnes):
             self.ligne_total(ws, ligne, tableau, premiere, derniere)
             ligne += 1
@@ -275,7 +300,7 @@ class RapportExcel:
                 totaux[c] = sum((Decimal(str(l[c])) for l in tableau.lignes if est_nombre(l[c])), Decimal('0'))
 
         for c, colonne in enumerate(colonnes):
-            proprietes = avec_marge(dict(bold=True, bg_color=VERT_PALE, top=2, top_color=VERT, bottom=1, bottom_color=VERT,
+            proprietes = avec_marge(dict(bold=True, bg_color=VERT_PALE, border=1, border_color=VERT, top=2,
                                          align='left' if c == 0 else ALIGNEMENTS.get(colonne.type, 'left')))
             if c == 0:
                 ws.write_string(ligne, c, tableau.libelle_total, self.style(**proprietes))
@@ -410,7 +435,7 @@ class RapportExcel:
             self.ecrire(ws, ligne, col, valeur, type_, **fond)
 
     def ligne_total_mini_tableau(self, ws, ligne, premiere, derniere, total, avec_part=True):
-        proprietes = dict(bold=True, bg_color=VERT_PALE, top=2, top_color=VERT, bottom=1, bottom_color=VERT, indent=1)
+        proprietes = dict(bold=True, bg_color=VERT_PALE, border=1, border_color=VERT, top=2, indent=1)
         ws.merge_range(ligne, 1, ligne, 2, 'Total', self.style(**proprietes, align='left'))
         ws.write_formula(ligne, 3, f"=SUM({xl_range(premiere, 3, derniere, 3)})",
                          self.style(**proprietes, align='right', num_format=FORMATS['montant']), float(total))
@@ -502,7 +527,7 @@ class RapportExcel:
         self.entete_mini_tableau(ws, ligne, [('Feuille', 1, 2, 'left'), ('Contenu', 3, 8, 'left'), ('Lignes', 9, 9, 'right')])
         ligne += 1
         for i, feuille in enumerate(feuilles):
-            commun = {'bottom': 1, 'bottom_color': LIGNE, 'indent': 1, **({'bg_color': VERT_BANDE} if i % 2 else {})}
+            commun = {'border': 1, 'border_color': BORDURE, 'indent': 1, **({'bg_color': VERT_BANDE} if i % 2 else {})}
             lien = self.style(font_color=VERT, underline=1, bold=True, **commun)
             ws.merge_range(ligne, 1, ligne, 2, '', lien)
             ws.write_url(ligne, 1, f"internal:'{feuille.nom}'!A1", lien, string=feuille.nom)
@@ -518,8 +543,8 @@ class RapportExcel:
 
 
 def generer_classeur(perimetre, utilisateur):
-    """Construit le rapport de gestion (synthèse + une feuille par thème) et renvoie le contenu du fichier .xlsx."""
-    feuilles = donnees.feuilles(perimetre, avec_journal=getattr(utilisateur, 'is_big_boss', False))
+    """Construit le rapport de gestion (synthèse + une grande base par feuille) et renvoie le contenu du fichier .xlsx."""
+    feuilles = donnees.feuilles(perimetre)
     resume = donnees.synthese(perimetre)
 
     tampon = io.BytesIO()

@@ -20,10 +20,10 @@ function Etape({ titre, children }) {
 }
 
 /**
- * Le seul formulaire de la page Dépenses (27 nov. 2026) : une dépense de la plantation (salaires, matériel, entretien…) ou une
- * prévision (carburant, loyer, communication…), pour un campement ou pour tous d'un coup. Trois étapes dans l'ordre :
- * 1. quoi (rubrique du rapport, catégorie, désignation) ; 2. combien (quantité × prix = montant) ; 3. où et quand.
- * Choisir une catégorie existante règle la rubrique tout seul ; une catégorie nouvelle est rangée dans la rubrique choisie.
+ * Le seul formulaire de la page Dépenses (27 nov. 2026) : toutes les dépenses se gèrent ensemble (salaires, matériel, loyer,
+ * carburant…), pour un campement ou pour tous d'un coup. Trois étapes dans l'ordre : 1. quoi (catégorie, désignation) ;
+ * 2. combien (quantité × prix = montant) ; 3. où et quand. Pas de bouton « prévision » : la rubrique du rapport vient de la
+ * catégorie (rappelée sous le champ) ; seule une catégorie nouvelle demande dans quelle rubrique la ranger.
  */
 export default function DepenseFormulaire({ edition, enModification, form, setForm, formErrors, saving, onClose, onSubmit, categories, campements }) {
   const [anciennes, setAnciennes] = useState([]);
@@ -35,11 +35,14 @@ export default function DepenseFormulaire({ edition, enModification, form, setFo
   const prevision = rubrique === 'PREVISIONS';
   const libelleRubrique = RUBRIQUES.find((r) => r.value === rubrique)?.label || '';
   const proposees = categories.filter((c) => c.actif && !c.systeme).map((c) => c.libelle);
+  const categorieConnue = categories.find((c) => normaliser(c.libelle) === normaliser(form.categorie || ''));
+  const categorieNouvelle = Boolean(form.categorie?.trim()) && !categorieConnue;
   const maj = (patch) => setForm((f) => ({ ...f, ...patch }));
-  // Une catégorie existante impose sa rubrique ; sinon on garde celle choisie en haut
+  // Une catégorie existante impose sa rubrique ; une catégorie nouvelle repart de « Dépenses plantation » (modifiable)
   const choisirCategorie = (texte) => {
     const connue = categories.find((c) => normaliser(c.libelle) === normaliser(texte));
-    maj(connue && !connue.systeme ? { categorie: texte, rubrique: connue.rubrique } : { categorie: texte });
+    if (connue && !connue.systeme) maj({ categorie: texte, rubrique: connue.rubrique });
+    else maj({ categorie: texte, ...(categorieConnue ? { rubrique: 'PLANTATION' } : {}) });
   };
   const choisirDesignation = (texte) => {
     const connue = !enModification && anciennes.find((a) => normaliser(a.designation) === normaliser(texte));
@@ -78,25 +81,19 @@ export default function DepenseFormulaire({ edition, enModification, form, setFo
     >
       <div className="space-y-5">
         <Etape titre="1 · Quoi">
-          <div>
-            <p className="label-base">Rubrique du rapport du mois</p>
-            <div className="flex w-full rounded-lg border border-ink-200 bg-white p-0.5 sm:inline-flex sm:w-auto" role="radiogroup" aria-label="Rubrique">
-              {RUBRIQUES.map((r) => (
-                <button key={r.value} type="button" role="radio" aria-checked={rubrique === r.value} onClick={() => maj({ rubrique: r.value })}
-                  className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors sm:flex-none ${rubrique === r.value ? 'bg-forest-600 text-white' : 'text-ink-600 hover:bg-cream-100'}`}>
-                  {r.label}
-                </button>
-              ))}
-            </div>
-          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Autocomplete label="Catégorie" required value={form.categorie} onChange={choisirCategorie}
-              suggestions={proposees} placeholder={prevision ? 'Ex : Carburant, Loyer' : 'Ex : Salaires'}
-              libelleNouveau={`Nouvelle catégorie · ${libelleRubrique}`} error={formErrors.categorie || formErrors.categorie_id} />
+              suggestions={proposees} placeholder="Ex : Salaires, Carburant, Loyer"
+              libelleNouveau="Nouvelle catégorie" error={formErrors.categorie || formErrors.categorie_id}
+              hint={categorieConnue ? `Rubrique du rapport : ${libelleRubrique}` : undefined} />
             <Autocomplete label="Désignation" required value={form.designation} onChange={choisirDesignation}
               suggestions={anciennes.map((a) => a.designation)} placeholder={prevision ? 'Ex : Carburant des véhicules' : "Ex : Salaire du chef d'équipe"}
               libelleNouveau="Nouvelle désignation" error={formErrors.designation} />
           </div>
+          {categorieNouvelle && (
+            <Select label="Rubrique du rapport du mois (catégorie nouvelle)" value={rubrique} options={RUBRIQUES}
+              onChange={(e) => maj({ rubrique: e.target.value })} />
+          )}
         </Etape>
 
         <Etape titre="2 · Combien">

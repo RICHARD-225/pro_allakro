@@ -10,7 +10,8 @@ import CampementModal from '@/components/exploitation/CampementModal';
 import CompteCampement from '@/components/bilan/CompteCampement';
 import { colonnesTravaux } from '@/pages/travaux/colonnes';
 import { Card, Badge, Button, DataTable, KpiGrid, ErrorState, Select, Skeleton } from '@/components/ui';
-import { apercuCampementsService, blocsService, plantationsService, travauxService } from '@/services';
+import { ActivitesDuMois, SITUATION_VIDE, Terrain, TravauxDuMois } from '@/components/exploitation/SituationBloc';
+import { apercuBlocsService, apercuCampementsService, blocsService, plantationsService, travauxService } from '@/services';
 import { formatNumber, formatDate, formatFCFA, formatPeriode } from '@/utils/format';
 
 const TABS = [
@@ -89,8 +90,11 @@ export default function CampementDetailPage() {
   const [periode, setPeriode] = useState(''); // '' = mois en cours
   const [fenetre, setFenetre] = useState(null); // 'campement' | 'bloc' | { bloc }
 
-  const charger = useCallback(() => Promise.all([apercuCampementsService.resume(id), blocsService.getAll({ campement_id: id })])
-    .then(([r, b]) => { setResume(r); setBlocs(b); })
+  const charger = useCallback(() => Promise.all([apercuCampementsService.resume(id), blocsService.getAll({ campement_id: id }), apercuBlocsService.liste({ campement_id: id })])
+    .then(([r, b, s]) => {
+      const parBloc = Object.fromEntries(s.blocs.map((x) => [x.id, x]));
+      setResume(r); setBlocs(b.map((x) => ({ ...SITUATION_VIDE, ...parBloc[x.id], ...x })));
+    })
     .catch(() => setResume(null))
     .finally(() => setLoading(false)), [id]);
 
@@ -215,16 +219,17 @@ export default function CampementDetailPage() {
         <Card className="animate-fade-in overflow-x-auto">
           <table className="w-full">
             <thead className="border-b border-ink-100 bg-cream-50/50">
-              <tr><th className={TH}>Bloc</th><th className={TH}>Plantes</th><th className={TH}>Superficie</th><th className={TH}>Statut</th><th className={TH} /></tr>
+              <tr><th className={TH}>Bloc</th><th className={TH}>Terrain</th><th className={TH}>Travaux du mois</th><th className={TH}>Activités du mois</th><th className={TH}>Statut</th><th className={TH} /></tr>
             </thead>
             <tbody className="divide-y divide-ink-100/60">
               {blocs.length === 0 ? (
-                <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-ink-500">Aucun bloc dans ce campement : créez-en un avec « Nouveau bloc ».</td></tr>
+                <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-ink-500">Aucun bloc dans ce campement : créez-en un avec « Nouveau bloc ».</td></tr>
               ) : blocs.map((b) => (
                 <tr key={b.id} className="table-row-hover cursor-pointer" onClick={() => navigate(`/blocs/${b.id}`)}>
-                  <td className={TD}><span className="font-medium text-ink-800">{b.nom}</span></td>
-                  <td className={`${TD} tabular-nums`}>{formatNumber(b.nombre_plantes)}</td>
-                  <td className={`${TD} tabular-nums`}>{formatNumber(b.superficie)} ha</td>
+                  <td className={TD}><span className="font-medium text-ink-800">{b.nom}</span>{b.localisation && <span className="block text-xs text-ink-500">{b.localisation}</span>}</td>
+                  <td className={TD}><Terrain row={b} /></td>
+                  <td className={TD}><TravauxDuMois row={b} /></td>
+                  <td className={TD}><ActivitesDuMois row={b} /></td>
                   <td className={TD}><Badge status={b.actif ? 'active' : 'inactive'}>{b.actif ? 'Actif' : 'Inactif'}</Badge></td>
                   <td className={`${TD} text-right`}>
                     <button type="button" aria-label={`Modifier ${b.nom}`} onClick={(e) => { e.stopPropagation(); setFenetre({ bloc: b }); }}

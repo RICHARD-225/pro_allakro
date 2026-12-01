@@ -77,6 +77,19 @@ class PaiementsCampementTests(OutilsCampements):
                          (mois_passe[:7], 2000.0 + 3500.0, 2000.0, 3500.0, 1))
         self.assertEqual(fiche['depenses_annee'], 140100.0 + 7000.0 + 5500.0 if mois_passe[:4] == AUJ[:4] else 147100.0)
         self.assertEqual(self.client.get('/api/v1/campements-apercu/999999/').status_code, 404)
+        # La situation de chaque bloc, pour sa ligne : montant du mois, nombre de saisies, activités, dernière saisie
+        blocs = self.get(f"blocs-apercu/?campement_id={self.campement['id']}")
+        self.assertEqual(blocs['periode'], MOIS)
+        self.assertEqual(len(blocs['blocs']), 2)
+        self.assertEqual(sum(b['travaux_mois'] for b in blocs['blocs']), 140100.0)
+        self.assertEqual(sum(b['nb_travaux_mois'] for b in blocs['blocs']), 3)
+        self.assertEqual(sum(b['travaux_total'] for b in blocs['blocs']), 142100.0)  # + les 2 000 du mois dernier
+        travaille = max(blocs['blocs'], key=lambda b: b['travaux_mois'])
+        self.assertTrue(set(travaille['activites_mois']) <= {'RABATAGE', 'OUVERTURES'} and travaille['activites_mois'])
+        self.assertEqual(travaille['derniere_saisie'], AUJ)
+        self.assertEqual(self.get(f"blocs-apercu/?campement_id={autre['id']}")['blocs'], [])
+        self.assertEqual(len(self.get('blocs-apercu/')['blocs']), 2)
+        self.assertEqual(self.client.get('/api/v1/blocs-apercu/?campement_id=x').status_code, 400)
 
     def test_paiement_partiel_puis_solde_avec_recu(self):
         self.feuille_du_client()
@@ -144,10 +157,11 @@ class PaiementsCampementTests(OutilsCampements):
         self.assertEqual(tous['totaux'], {'du_mois': 140100.0, 'paye_mois': 40000.0, 'reste_precedent': 0.0, 'reste': 100100.0})
         response = self.client.get(f'/api/v1/rapport/?periode={MOIS}')
         noms, textes, feuilles = lire_classeur(response.content)
-        self.assertIn('État par campement', noms)
-        self.assertIn('Paiements campements', noms)
-        self.assertIn('RABATAGE', feuilles['État par campement'] + textes)
-        self.assertIn('<v>140100</v>', feuilles['État par campement'])
+        self.assertIn('Campements', noms)
+        self.assertIn('Blocs', noms)
+        self.assertNotIn('État par campement', noms)
+        self.assertIn('RABATAGE', textes)
+        self.assertIn('<v>140100</v>', feuilles['Campements'])
         self.assertIn('Test Resp', textes)
 
     def test_plus_d_avance_a_la_saisie(self):
@@ -271,8 +285,8 @@ class CompteEtCoherenceTests(OutilsCampements):
         self.assertEqual(par_campement['resteAPayer'], 15000.0)
         # L'Excel donne le même reste
         _, textes, feuilles = lire_classeur(self.client.get(f'/api/v1/rapport/?periode={MOIS}').content)
-        self.assertIn('Reste des périodes précédentes', textes)
-        self.assertIn('<v>15000</v>', feuilles['Bilan financier'])
+        self.assertIn('Reste des mois précédents', textes)
+        self.assertIn('<v>15000</v>', feuilles['Campements'])
 
     def test_compte_du_campement_et_releve_pdf(self):
         self.saisir('RABATAGE', [(self.bloc, 1000)], 20, date=MOIS_PRECEDENT_JOUR)
@@ -370,13 +384,14 @@ class CompteEtCoherenceTests(OutilsCampements):
         self.assertIn('unité de la liste', str(refus))
         self.assertEqual(self.patch(f"types-travaux/{activite['id']}/", {'unite_par_defaut': 'kg'})['unite_par_defaut'], 'kg')
 
-    def test_tableau_par_bloc_au_format_de_la_feuille_du_client(self):
+    def test_feuille_blocs_au_format_de_la_feuille_du_client(self):
         self.feuille_du_client()
         noms, textes, feuilles = lire_classeur(self.client.get(f'/api/v1/rapport/?periode={MOIS}').content)
-        self.assertEqual(noms[1:5], ['Rapport du mois', 'État par campement', 'Tableau par bloc', 'Paiements campements'])
-        self.assertIn('RABATAGE (20\u202fFCFA / plant)', textes)
-        self.assertIn('OUVERTURES (15\u202fFCFA / plant)', textes)
-        self.assertIn('<v>140100.0</v>', feuilles['Tableau par bloc'])  # total du campement (formule)
+        self.assertEqual(noms[1:5], ['Rapport du mois', 'Bilan financier', 'Campements', 'Blocs'])
+        # Une seule base : une colonne par activité (le prix est dans la feuille Travaux)
+        self.assertIn('RABATAGE', textes)
+        self.assertIn('OUVERTURES', textes)
+        self.assertIn('<v>140100.0</v>', feuilles['Blocs'])  # total (formule)
 
 
 def _aplatir(valeurs):

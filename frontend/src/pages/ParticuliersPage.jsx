@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { ShoppingBag, Plus, Scale, Users, HandCoins, FileDown } from 'lucide-react';
+import { ShoppingBag, Plus, Scale, Users, HandCoins, FileDown, Eye } from 'lucide-react';
+import { useApercuPdf } from '@/components/rapports/ApercuPdf';
 import PageHeader from '@/components/PageHeader';
 import RowActions from '@/components/RowActions';
 import CampementFiltre from '@/components/CampementFiltre';
@@ -61,6 +62,9 @@ export default function ParticuliersPage() {
     message: (row) => `Supprimer l'achat à ${row.particulier_nom} (${formatFCFA(row.montant_total)}) ? Ses paiements et la dépense associée seront aussi supprimés.`,
     succes: () => 'Achat supprimé (ainsi que sa dépense)',
   });
+
+  const { voir, dialogue: apercuRecu } = useApercuPdf();
+  const voirRecu = (achat) => voir(`Reçu · achat à ${achat.particulier_nom}`, () => achatsParticuliersService.voirRecu(achat.id));
 
   const telechargerRecu = async (achat) => {
     setTelechargement(achat.id);
@@ -185,6 +189,10 @@ export default function ParticuliersPage() {
       {row.reste > 0 && (
         <Button variant="outline" size="sm" className="mr-1" onClick={() => openReglement(row)}><HandCoins size={14} /> Régler</Button>
       )}
+      <button type="button" onClick={() => voirRecu(row)} title="Aperçu du reçu" aria-label={`Aperçu du reçu de l'achat à ${row.particulier_nom}`}
+        className="rounded-lg p-2.5 text-ink-500 transition-colors hover:bg-forest-50 hover:text-forest-700 md:p-1.5">
+        <Eye size={15} />
+      </button>
       <button type="button" onClick={() => telechargerRecu(row)} disabled={telechargement === row.id} title="Reçu PDF"
         aria-label={`Reçu de l'achat à ${row.particulier_nom}`}
         className="rounded-lg p-2.5 text-ink-500 transition-colors hover:bg-forest-50 hover:text-forest-700 disabled:cursor-not-allowed disabled:opacity-35 md:p-1.5">
@@ -251,7 +259,8 @@ export default function ParticuliersPage() {
         onClose={() => setARegler(null)} onSubmit={handleReglement}
       />
 
-      <AchatEnregistre achat={enregistre} telechargement={telechargement} onClose={() => setEnregistre(null)} onRecu={telechargerRecu} />
+      <AchatEnregistre achat={enregistre} telechargement={telechargement} onClose={() => setEnregistre(null)} onRecu={telechargerRecu} onApercu={voirRecu} />
+      {apercuRecu}
     </div>
   );
 }

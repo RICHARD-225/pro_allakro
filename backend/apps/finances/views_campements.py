@@ -167,6 +167,18 @@ class ApercuCampementsView(APIView):
         return Response({'periode': periode_courante(), 'campements': [apercu_campements.apercu(c) for c in campements]})
 
 
+class ApercuBlocsView(APIView):
+    """GET blocs-apercu/?campement_id= : la situation de chaque bloc (travaux du mois, activités, dernière saisie) pour sa ligne."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        campement_id = request.query_params.get('campement_id')
+        if campement_id and not campement_id.isdigit():
+            raise serializers.ValidationError({'campement_id': 'Campement invalide.'})
+        return Response(apercu_campements.apercu_blocs(campement_id=int(campement_id) if campement_id else None))
+
+
 class ResumeCampementView(APIView):
     """GET campements-apercu/<id>/ : fiche d'un campement : situation du mois, activités du mois et résumé des mois passés."""
 

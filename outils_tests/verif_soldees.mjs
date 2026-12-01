@@ -2,6 +2,8 @@
 // reste visible avec le statut « Payé », et revient dans la liste si son paiement est annulé. Base de démonstration chargée, serveurs de test lancés.
 // Usage : node verif_soldees.mjs
 import puppeteer from 'puppeteer-core';
+const MDP_DEMO = process.env.ALLAKRO_DEMO_MOT_DE_PASSE;
+if (!MDP_DEMO) { console.error('Définissez la variable d\'environnement ALLAKRO_DEMO_MOT_DE_PASSE (mot de passe du compte de démonstration).'); process.exit(1); }
 
 const BASE = 'http://localhost:5180';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -31,7 +33,7 @@ try {
   await page.evaluate(() => { localStorage.setItem('allakro_startup_seen', 'true'); localStorage.setItem('allakro_theme', 'light'); });
   await page.reload({ waitUntil: 'networkidle0' });
   await page.type('input[type=email]', 'admin@allakro.com');
-  await page.type('input[autocomplete="current-password"]', 'Allakro@2025');
+  await page.type('input[autocomplete="current-password"]', MDP_DEMO);
   await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Se connecter')).click());
   await page.waitForFunction(() => location.pathname === '/dashboard', { timeout: 20000 });
 

@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Ban, RotateCcw, Wallet, Pencil } from 'lucide-react';
+import { Ban, RotateCcw, Pencil } from 'lucide-react';
 import { Badge, Button, Modal } from '@/components/ui';
 import RowActions from '@/components/RowActions';
 import { useToast } from '@/contexts/ToastContext';
@@ -20,11 +19,11 @@ function Ligne({ label, children }) {
 
 /**
  * Fiche d'une saisie d'activité (refonte client) : bloc, activité, date, quantité × prix = montant, statut.
- * Le paiement se fait par campement (Bilan mensuel). Pied : « Modifier », « Paiement du campement » ; annuler / supprimer dans « ⋯ ».
+ * Une saisie est payée en totalité à l'enregistrement : aucun paiement à faire depuis cette fiche (30 nov. 2026).
+ * Pied : « Modifier » ; annuler / supprimer dans « ⋯ ».
  */
 export default function TravailDetail({ travail, onClose, onChange, onAnnuler, onModifier, onSupprimer }) {
   const toast = useToast();
-  const navigate = useNavigate();
   const [enCours, setEnCours] = useState(false);
 
   if (!travail) return null;
@@ -62,9 +61,7 @@ export default function TravailDetail({ travail, onClose, onChange, onAnnuler, o
           {!annule && onModifier && (
             <Button variant="outline" onClick={() => onModifier(travail)}><Pencil size={15} /> Modifier</Button>
           )}
-          <Button onClick={() => navigate('/bilan')} title="Le paiement se fait par campement, dans le Bilan mensuel">
-            <Wallet size={15} /> Paiement du campement
-          </Button>
+          <Button onClick={onClose}>Fermer</Button>
         </>
       }>
       <div className="space-y-4">
@@ -83,7 +80,9 @@ export default function TravailDetail({ travail, onClose, onChange, onAnnuler, o
         </section>
         <p className="text-xs text-ink-500">
           {annule ? "Saisie annulée : elle ne compte plus dans le dû du campement. « Rétablir » la remet en vigueur."
-            : 'Le montant compte dans le dû du campement ; le paiement se fait au responsable du campement (Bilan mensuel).'}
+            : travail.paiement_statut && travail.paiement_statut !== 'PAYEE'
+              ? 'Le montant compte dans le dû du campement ; le reste à payer se voit dans le compte du campement.'
+              : "Saisie payée à l'enregistrement : le montant est compté dans les dépenses et dans le compte du campement."}
         </p>
       </div>
     </Modal>

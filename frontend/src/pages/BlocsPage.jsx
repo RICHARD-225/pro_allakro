@@ -7,8 +7,8 @@ import RowActions from '@/components/RowActions';
 import { DataTable, Badge, Button, ErrorState, Select } from '@/components/ui';
 import { compterFiltres } from '@/components/ui/Filtres';
 import { useSuppression } from '@/hooks/useSuppression';
-import { blocsService, campementsService } from '@/services';
-import { formatNumber } from '@/utils/format';
+import { ActivitesDuMois, DerniereSaisie, SITUATION_VIDE, Terrain, TravauxDuMois } from '@/components/exploitation/SituationBloc';
+import { apercuBlocsService, blocsService, campementsService } from '@/services';
 
 export default function BlocsPage() {
   const navigate = useNavigate();
@@ -27,9 +27,10 @@ export default function BlocsPage() {
   });
 
   useEffect(() => {
-    Promise.all([blocsService.getAll(), campementsService.getAll()])
-      .then(([blocs, camps]) => {
-        setData(blocs);
+    Promise.all([blocsService.getAll(), campementsService.getAll(), apercuBlocsService.liste()])
+      .then(([blocs, camps, situations]) => {
+        const parBloc = Object.fromEntries(situations.blocs.map((s) => [s.id, s]));
+        setData(blocs.map((b) => ({ ...SITUATION_VIDE, ...parBloc[b.id], ...b })));
         setCampements(camps);
       })
       .catch(() => setError(true))
@@ -47,8 +48,10 @@ export default function BlocsPage() {
         <span className="block text-xs font-normal text-ink-500">{row.campement_nom}{row.localisation ? ` · ${row.localisation}` : ''}</span>
       </span>
     ) },
-    { key: 'nombre_plantes', header: 'Plantes', sortable: true, render: (row) => <span className="tabular-nums">{formatNumber(row.nombre_plantes)}</span> },
-    { key: 'superficie', header: 'Superficie', sortable: true, render: (row) => <span className="tabular-nums">{formatNumber(row.superficie)} ha</span> },
+    { key: 'superficie', header: 'Terrain', sortable: true, render: (row) => <Terrain row={row} /> },
+    { key: 'travaux_mois', header: 'Travaux du mois', sortable: true, render: (row) => <TravauxDuMois row={row} /> },
+    { key: 'activites_mois', header: 'Activités du mois', mobile: false, render: (row) => <ActivitesDuMois row={row} /> },
+    { key: 'derniere_saisie', header: 'Dernière saisie', sortable: true, mobile: false, render: (row) => <DerniereSaisie row={row} /> },
     { key: 'actif', header: 'Statut', mobile: false, render: (row) => <Badge status={row.actif ? 'active' : 'inactive'}>{row.actif ? 'Actif' : 'Inactif'}</Badge> },
   ];
 
@@ -63,7 +66,7 @@ export default function BlocsPage() {
     <div className="space-y-4 sm:space-y-5">
       <PageHeader
         title="Blocs / Parcelles"
-        subtitle="Superficie et plantes de chaque bloc"
+        subtitle="Le terrain et les travaux du mois de chaque bloc"
         icon={Leaf}
         actions={<Button size="sm" onClick={() => ouvrir()}><Plus size={16} /> Nouveau bloc</Button>}
       />
@@ -96,7 +99,7 @@ export default function BlocsPage() {
         onClose={() => setEdition(null)}
         bloc={edition && edition !== 'nouveau' ? edition : null}
         campements={campements}
-        onEnregistre={(item, modification) => setData((d) => (modification ? d.map((x) => (x.id === item.id ? item : x)) : [item, ...d]))}
+        onEnregistre={(item, modification) => setData((d) => (modification ? d.map((x) => (x.id === item.id ? { ...x, ...item } : x)) : [{ ...SITUATION_VIDE, ...item }, ...d]))}
       />
     </div>
   );
